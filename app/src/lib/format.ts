@@ -9,6 +9,7 @@ export const contractUrl = (id: string) => `${config.explorer}/contract/${id}`;
 export function relative(now: number, at: number): string {
   const diff = at - now;
   const abs = Math.abs(diff);
+  if (abs < 5) return 'just now';
   const parts =
     abs < 60
       ? `${abs}s`

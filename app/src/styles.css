@@ -401,6 +401,11 @@ button.link {
   height: 100%;
 }
 
+/* No check yet: show the bars faded, not as full signal. */
+.status--muted .status__signal span {
+  opacity: 0.3;
+}
+
 .status--bad .status__signal span {
   background: var(--line-strong);
   animation: blink 1.2s ease-in-out infinite;
