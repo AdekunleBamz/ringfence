@@ -25,6 +25,39 @@ Banks fight this by asking the operator, just before a payment, whether the SIM 
 
 The checks are not run by an app or a server you have to trust to say no. They are enforced by the smart account itself: a transaction the policy refuses never makes it onto the ledger.
 
+## Screenshots
+
+These were rendered from the app's code with a stand-in wallet and oracle, so the addresses and transaction hashes in them are placeholders. Running the app against testnet (see [How to run](#how-to-run)) shows the same screens with live values.
+
+**After a SIM swap.** The operator reports a new SIM, the wallet locks, and the contract refuses a 5 XLM payment (error #3907).
+
+![Ringfence after a simulated SIM swap: the status card is locked and a payment is refused](docs/screenshots/06-locked.png)
+
+**Setting up**
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/01-create-wallet.png" alt="Step 1: create a passkey wallet"></td>
+    <td width="50%"><img src="docs/screenshots/03-enter-code.png" alt="Step 2: link a phone number with a one-time code"></td>
+  </tr>
+  <tr>
+    <td align="center">1. Create a passkey wallet</td>
+    <td align="center">2. Link a phone number</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/04-turn-on.png" alt="Step 3: turn on Ringfence"></td>
+    <td><img src="docs/screenshots/05-ready.png" alt="Step 4: send money, with every step in the activity log"></td>
+  </tr>
+  <tr>
+    <td align="center">3. Turn on Ringfence</td>
+    <td align="center">4. Send money</td>
+  </tr>
+</table>
+
+**On a phone:** before setup, clear, and locked after a SIM swap.
+
+![Ringfence on a phone: before setup, clear, and locked](docs/screenshots/07-phone.png)
+
 ## How it works
 
 ```mermaid
