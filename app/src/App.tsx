@@ -1,0 +1,369 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { StatusCard } from './components/StatusCard.tsx';
+import { Step } from './components/Step.tsx';
+import { Timeline, type Entry } from './components/Timeline.tsx';
+import { config, missingConfig } from './config.ts';
+import { nowSecs, short } from './lib/format.ts';
+import { oracle, type Health, type StatusView } from './lib/oracle.ts';
+import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
+import { DEFAULT_GUARD, explainError, verdict } from './lib/verdict.ts';
+import * as wallet from './lib/wallet.ts';
+
+const protectedKey = (account: string) => `ringfence.protected.${account}`;
+const logKey = (account: string) => `ringfence.log.${account}`;
+const POLL_MS = 5_000;
+
+function loadLog(account: string): Entry[] {
+  try {
+    return JSON.parse(localStorage.getItem(logKey(account)) ?? '[]') as Entry[];
+  } catch {
+    return [];
+  }
+}
+
+function describe(s: { simSwapAt: number; deviceSwapAt: number }): string {
+  if (s.simSwapAt === 0 && s.deviceSwapAt === 0) return 'No SIM or device swap reported.';
+  return 'The carrier reported a recent swap on this number.';
+}
+
+export function App() {
+  const [account, setAccount] = useState<string | null>(() => wallet.savedAccount());
+  const [health, setHealth] = useState<Health | null>(null);
+  const [view, setView] = useState<StatusView | null>(null);
+  const [isProtected, setProtected] = useState(false);
+  const [log, setLog] = useState<Entry[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [now, setNow] = useState(nowSecs);
+
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [pending, setPending] = useState<{ phoneHash: string; devCode?: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [to, setTo] = useState('');
+  const [amount, setAmount] = useState('5');
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(nowSecs()), 1_000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    oracle.health().then(setHealth, () => setHealth(null));
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!account) return;
+    try {
+      setView(await oracle.status(account));
+    } catch {
+      // Oracle offline: keep the last view.
+    }
+  }, [account]);
+
+  useEffect(() => {
+    if (!account) {
+      setView(null);
+      setLog([]);
+      setProtected(false);
+      return;
+    }
+    setLog(loadLog(account));
+    setProtected(localStorage.getItem(protectedKey(account)) === '1');
+    wallet.reconnect(account).catch(() => {
+      // Signing will prompt for the passkey anyway.
+    });
+    void refresh();
+    const t = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(t);
+  }, [account, refresh]);
+
+  const add = useCallback(
+    (entry: Omit<Entry, 'id' | 'at'>) => {
+      setLog((prev) => {
+        const next = [{ ...entry, id: crypto.randomUUID(), at: nowSecs() }, ...prev].slice(0, 50);
+        if (account) localStorage.setItem(logKey(account), JSON.stringify(next));
+        return next;
+      });
+    },
+    [account],
+  );
+
+  async function run(label: string, task: () => Promise<void>) {
+    setBusy(label);
+    try {
+      await task();
+    } catch (err) {
+      const why = explainError(err);
+      add({ tone: why.code ? 'blocked' : 'info', title: why.title, detail: why.detail });
+    } finally {
+      setBusy(null);
+      void refresh();
+    }
+  }
+
+  const v = useMemo(() => verdict(now, view?.status ?? null, DEFAULT_GUARD), [now, view]);
+  const linked = Boolean(view?.linked);
+  const isMock = health?.mode === 'mock';
+
+  const createWallet = (e: FormEvent) => {
+    e.preventDefault();
+    void run('Creating your passkey wallet…', async () => {
+      const id = await wallet.createWallet(name.trim() || 'Ringfence user');
+      setAccount(id);
+      add({ tone: 'ok', title: 'Passkey wallet created and funded', detail: short(id, 6) });
+    });
+  };
+
+  const sendCode = (e: FormEvent) => {
+    e.preventDefault();
+    if (!account) return;
+    void run('Requesting a code…', async () => {
+      const res = await oracle.startLink(account, phone);
+      setPending(res);
+      setCode(res.devCode ?? '');
+    });
+  };
+
+  const confirmLink = (e: FormEvent) => {
+    e.preventDefault();
+    if (!account || !pending) return;
+    void run('Linking your phone…', async () => {
+      const linkTx = await wallet.execute(config.registryId, 'link', linkArgs(account, pending.phoneHash));
+      add({ tone: 'ok', title: 'Phone linked on chain', detail: 'Only a keyed hash of the number is stored.', txHash: linkTx });
+      const first = await oracle.verifyLink(account, phone, code);
+      add({ tone: 'ok', title: 'First carrier check recorded', detail: describe(first.signals), txHash: first.txHash });
+      setPending(null);
+    });
+  };
+
+  const turnOn = () => {
+    if (!account) return;
+    void run('Turning on Ringfence…', async () => {
+      const tx = await wallet.addPolicy(0, config.policyId, guardParams(config.registryId, DEFAULT_GUARD));
+      localStorage.setItem(protectedKey(account), '1');
+      setProtected(true);
+      add({ tone: 'ok', title: 'Ringfence is on', detail: 'Your passkey rule now asks the network before big moves.', txHash: tx });
+    });
+  };
+
+  const checkNow = () => {
+    if (!account) return;
+    void run('Asking the network…', async () => {
+      const r = await oracle.check(account);
+      add({ tone: 'ok', title: 'Carrier check recorded', detail: describe(r.signals), txHash: r.txHash });
+    });
+  };
+
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    if (!account) return;
+    const xlm = Number(amount);
+    const recipient = to.trim() || health?.oracle || '';
+    void run(`Sending ${xlm} XLM…`, async () => {
+      if (!(xlm > 0)) throw new Error('Enter an amount above 0');
+      if (!recipient) throw new Error('Enter a recipient address');
+      if (xlm > DEFAULT_GUARD.dailyAllowanceXlm) {
+        // Big payments need a fresh check: get one on chain first.
+        const r = await oracle.check(account);
+        add({ tone: 'info', title: 'Fresh carrier check for a large payment', detail: describe(r.signals), txHash: r.txHash });
+      }
+      try {
+        const tx = await wallet.execute(config.nativeToken, 'transfer', transferArgs(account, recipient, xlmToStroops(xlm)));
+        add({ tone: 'ok', title: `Sent ${xlm} XLM`, detail: `to ${short(recipient, 5)}`, txHash: tx });
+      } catch (err) {
+        const why = explainError(err);
+        add({
+          tone: why.code ? 'blocked' : 'info',
+          title: why.title,
+          detail: `${xlm} XLM refused by the contract${why.code ? ` (error #${why.code})` : ''}. ${why.detail}`,
+          txHash: err instanceof wallet.TxFailed ? err.hash : undefined,
+        });
+      }
+    });
+  };
+
+  const simulateSwap = (kind: 'sim' | 'device') => {
+    if (!account) return;
+    void run(kind === 'sim' ? 'Swapping the SIM…' : 'Moving the SIM to a new phone…', async () => {
+      const res = await oracle.demoSwap(account, kind);
+      const report = res.webhook?.body.reports?.[0];
+      add({
+        tone: 'alarm',
+        title: kind === 'sim' ? 'Network reported a SIM swap' : 'Network reported a device swap',
+        detail: 'The oracle wrote the alarm on chain. The wallet is now locked.',
+        txHash: report?.txHash,
+      });
+    });
+  };
+
+  const startOver = () => {
+    wallet.forgetAccount();
+    setAccount(null);
+    setPending(null);
+    setCode('');
+  };
+
+  return (
+    <div className="shell">
+      <header className="top">
+        <div className="brand">
+          <Logo />
+          <div>
+            <h1>Ringfence</h1>
+            <p>A Stellar wallet that asks the mobile network before money moves.</p>
+          </div>
+        </div>
+        <span className={`chip ${health ? 'chip--on' : 'chip--off'}`}>
+          {health ? `${isMock ? 'Mock operator' : 'Live CAMARA operator'} · testnet` : 'Oracle offline'}
+        </span>
+      </header>
+
+      {missingConfig.length > 0 ? (
+        <p className="notice">
+          Missing {missingConfig.join(', ')} in app/.env. Run <code>npm run deploy:testnet</code> first.
+        </p>
+      ) : null}
+
+      <main className="grid">
+        <div className="steps">
+          <Step n={1} title="Create a passkey wallet" done={Boolean(account)} active={!account}>
+            {account ? (
+              <p className="muted">
+                Wallet <span className="mono">{short(account, 6)}</span>
+                <button type="button" className="link" onClick={startOver}>
+                  start over
+                </button>
+              </p>
+            ) : (
+              <form onSubmit={createWallet} className="row">
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (for the passkey)" />
+                <button disabled={Boolean(busy)}>Create wallet</button>
+              </form>
+            )}
+          </Step>
+
+          <Step n={2} title="Link your phone number" done={linked} active={Boolean(account) && !linked}>
+            {linked ? (
+              <p className="muted">Linked to {view?.phone}. The chain only sees a keyed hash.</p>
+            ) : pending ? (
+              <form onSubmit={confirmLink} className="stack">
+                <label>
+                  Code sent to {phone}
+                  <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} />
+                </label>
+                {pending.devCode ? <p className="hint">Demo mode: the code is filled in here instead of sent by SMS.</p> : null}
+                <button disabled={Boolean(busy) || code.length !== 6}>Confirm and link</button>
+              </form>
+            ) : (
+              <form onSubmit={sendCode} className="row">
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+234 803 123 4567"
+                  inputMode="tel"
+                  autoComplete="tel"
+                />
+                <button disabled={Boolean(busy) || phone.trim().length < 8}>Send code</button>
+              </form>
+            )}
+          </Step>
+
+          <Step n={3} title="Turn on Ringfence" done={isProtected} active={linked && !isProtected}>
+            <ul className="rules">
+              <li>
+                Up to <b>{DEFAULT_GUARD.dailyAllowanceXlm} XLM a day</b> moves without a check.
+              </li>
+              <li>Bigger payments, approvals and account changes need a fresh, clean carrier check.</li>
+              <li>
+                A SIM swap locks the wallet for <b>{DEFAULT_GUARD.simCooldownHours} h</b>, a device swap for{' '}
+                <b>{DEFAULT_GUARD.deviceCooldownHours} h</b>. Receiving still works.
+              </li>
+            </ul>
+            {!isProtected ? (
+              <button onClick={turnOn} disabled={Boolean(busy)}>
+                Turn on
+              </button>
+            ) : null}
+          </Step>
+
+          <Step n={4} title="Send money" active={isProtected}>
+            <form onSubmit={send} className="stack">
+              <div className="row">
+                <label className="grow">
+                  To
+                  <input
+                    value={to}
+                    onChange={(e) => setTo(e.target.value)}
+                    placeholder={health?.oracle ? `${short(health.oracle, 6)} (demo recipient)` : 'G… or C… address'}
+                  />
+                </label>
+                <label className="amount">
+                  XLM
+                  <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+                </label>
+              </div>
+              <div className="row">
+                <button disabled={Boolean(busy)}>Send</button>
+                <button type="button" className="ghost" onClick={() => setAmount('5')}>
+                  5 XLM
+                </button>
+                <button type="button" className="ghost" onClick={() => setAmount('50')}>
+                  50 XLM
+                </button>
+                <button type="button" className="ghost" onClick={checkNow} disabled={Boolean(busy)}>
+                  Run carrier check
+                </button>
+              </div>
+            </form>
+          </Step>
+
+          {isMock && isProtected ? (
+            <section className="card attack">
+              <p className="eyebrow">Demo: play the attacker</p>
+              <p className="muted">
+                A thief who talks your operator into a new SIM can reset accounts that trust your number. Simulate it,
+                then try to send money.
+              </p>
+              <div className="row">
+                <button className="danger" onClick={() => simulateSwap('sim')} disabled={Boolean(busy)}>
+                  Swap my SIM
+                </button>
+                <button className="ghost" onClick={() => simulateSwap('device')} disabled={Boolean(busy)}>
+                  Move SIM to a new phone
+                </button>
+              </div>
+            </section>
+          ) : null}
+        </div>
+
+        <aside className="side">
+          <StatusCard now={now} account={account} view={view} verdict={v} isProtected={isProtected} />
+          <Timeline entries={log} now={now} />
+        </aside>
+      </main>
+
+      {busy ? (
+        <div className="toast" role="status">
+          <span className="spinner" aria-hidden />
+          {busy}
+        </div>
+      ) : null}
+
+      <footer className="foot">
+        Testnet only. Policy{' '}
+        <a href={`${config.explorer}/contract/${config.policyId}`} target="_blank" rel="noreferrer" className="mono">
+          {config.policyId ? short(config.policyId, 5) : '—'}
+        </a>
+      </footer>
+    </div>
+  );
+}
+
+function Logo() {
+  return (
+    <svg className="logo" viewBox="0 0 32 32" aria-hidden>
+      <circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" strokeWidth="3.5" strokeDasharray="52 17" />
+      <circle cx="16" cy="16" r="3.5" fill="currentColor" />
+    </svg>
+  );
+}

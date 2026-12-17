@@ -1,0 +1,56 @@
+import { CamaraCarrier } from './carrier.ts';
+import { loadConfig } from './config.ts';
+import { startMockCamara } from './mock-camara.ts';
+import { OtpBook } from './otp.ts';
+import { MemoryRegistry, type Registry } from './registry.ts';
+import { createOracleServer } from './server.ts';
+import { LinkStore } from './store.ts';
+
+try {
+  process.loadEnvFile('.env');
+} catch {
+  // No .env file: rely on the real environment.
+}
+
+const cfg = loadConfig();
+
+let registry: Registry;
+if (cfg.dryRun) {
+  registry = new MemoryRegistry();
+} else {
+  const { StellarRegistry } = await import('./stellar.ts');
+  registry = new StellarRegistry(cfg.stellar);
+}
+
+let mockCamaraUrl: string | null = null;
+let carrier: CamaraCarrier;
+if (cfg.carrier.mode === 'mock') {
+  const mock = await startMockCamara({ port: cfg.carrier.mockPort });
+  mock.setWebhook(`${cfg.publicUrl}/webhooks/camara`, cfg.webhookToken);
+  mockCamaraUrl = mock.url;
+  carrier = new CamaraCarrier(
+    { baseUrl: mock.url, simSwapPath: '/sim-swap/v1', deviceSwapPath: '/device-swap/v1', headers: {}, timeoutMs: 5_000 },
+    { name: 'mock-camara' },
+  );
+} else {
+  carrier = new CamaraCarrier({ ...cfg.carrier, timeoutMs: 8_000 }, { name: 'camara' });
+}
+
+const server = createOracleServer({
+  registry,
+  carrier,
+  store: new LinkStore(cfg.storeFile),
+  otp: new OtpBook(),
+  pepper: cfg.pepper,
+  mode: cfg.carrier.mode,
+  mockCamaraUrl,
+  webhookToken: cfg.webhookToken,
+  corsOrigin: cfg.corsOrigin,
+});
+
+server.listen(cfg.port, () => {
+  console.log(`Ringfence oracle on ${cfg.publicUrl}`);
+  console.log(`  carrier:  ${carrier.name}${mockCamaraUrl ? ` (${mockCamaraUrl})` : ''}`);
+  console.log(`  registry: ${registry.contractId}${cfg.dryRun ? ' (dry run, nothing goes on chain)' : ''}`);
+  console.log(`  oracle:   ${registry.oracleAddress}`);
+});

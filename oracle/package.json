@@ -1,0 +1,26 @@
+{
+  "name": "@ringfence/oracle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Carrier oracle for Ringfence: asks the mobile network about SIM and device swaps and records the answer on Stellar",
+  "author": "Adekunle Bamidele",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}

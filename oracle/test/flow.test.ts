@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+import { CamaraCarrier } from '../src/carrier.ts';
+import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
+import { OtpBook } from '../src/otp.ts';
+import { MemoryRegistry } from '../src/registry.ts';
+import { createOracleServer } from '../src/server.ts';
+import { LinkStore } from '../src/store.ts';
+
+const PEPPER = 'test-pepper-0123456789';
+const ACCOUNT = `C${'A'.repeat(55)}`;
+const OTHER = `C${'B'.repeat(55)}`;
+const PHONE = '+2348031234567';
+const TOKEN = 'webhook-secret';
+
+let mock: MockCamara;
+let server: Server;
+let base: string;
+let registry: MemoryRegistry;
+
+async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, json: (await res.json()) as Record<string, any> };
+}
+
+before(async () => {
+  mock = await startMockCamara();
+  registry = new MemoryRegistry();
+  server = createOracleServer({
+    registry,
+    carrier: new CamaraCarrier(
+      { baseUrl: mock.url, simSwapPath: '/sim-swap/v1', deviceSwapPath: '/device-swap/v1', headers: {}, timeoutMs: 2_000 },
+      { name: 'mock-camara' },
+    ),
+    store: new LinkStore(null),
+    otp: new OtpBook(),
+    pepper: PEPPER,
+    mode: 'mock',
+    mockCamaraUrl: mock.url,
+    webhookToken: TOKEN,
+    log: () => {},
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  mock.setWebhook(`${base}/webhooks/camara`, TOKEN);
+});
+
+after(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await mock.close();
+});
+
+describe('mock operator (CAMARA SIM Swap v1 / Device Swap v1)', () => {
+  it('vouches for a clean line with monitoredPeriod', async () => {
+    const res = await fetch(`${mock.url}/sim-swap/v1/retrieve-date`, {
+      method: 'POST',
+      body: JSON.stringify({ phoneNumber: '+447700900123' }),
+    });
+    assert.deepEqual(await res.json(), { latestSimChange: null, monitoredPeriod: 120 });
+  });
+
+  it('reports the stolen-number fixture as swapped', async () => {
+    const res = await fetch(`${mock.url}/sim-swap/v1/check`, {
+      method: 'POST',
+      body: JSON.stringify({ phoneNumber: '+99999991001', maxAge: 24 }),
+    });
+    assert.deepEqual(await res.json(), { swapped: true });
+  });
+
+  it('answers bad input the CAMARA way', async () => {
+    const res = await fetch(`${mock.url}/sim-swap/v1/retrieve-date`, {
+      method: 'POST',
+      body: JSON.stringify({ phoneNumber: 'abc' }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal(((await res.json()) as { code: string }).code, 'INVALID_ARGUMENT');
+  });
+});
+
+describe('oracle flow', () => {
+  it('links a phone only after the code and the on-chain link match', async () => {
+    const start = await call('POST', '/link/start', { account: ACCOUNT, phoneNumber: '+234 803 123 4567' });
+    assert.equal(start.status, 200);
+    assert.match(start.json.phoneHash, /^[0-9a-f]{64}$/);
+    assert.match(start.json.devCode, /^\d{6}$/);
+
+    // Owner hasn't signed registry.link yet.
+    const early = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code: start.json.devCode });
+    assert.equal(early.status, 409);
+    assert.equal(early.json.error.code, 'NOT_LINKED_ON_CHAIN');
+
+    // That attempt used the code, so get a new one, sign the link, verify.
+    const again = await call('POST', '/link/start', { account: ACCOUNT, phoneNumber: PHONE });
+    registry.link(ACCOUNT, again.json.phoneHash);
+    const ok = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code: again.json.devCode });
+    assert.equal(ok.status, 200);
+    assert.match(ok.json.txHash, /^dryrun-/);
+    assert.equal(ok.json.signals.simSwapAt, 0);
+    assert.equal(ok.json.signals.simWindowSecs, 120 * 86_400);
+  });
+
+  it('rejects a wrong code', async () => {
+    await call('POST', '/link/start', { account: OTHER, phoneNumber: PHONE });
+    const bad = await call('POST', '/link/verify', { account: OTHER, phoneNumber: PHONE, code: '12345x' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error.code, 'BAD_CODE');
+  });
+
+  it('runs a fresh check on demand and refuses unknown accounts', async () => {
+    const ok = await call('POST', '/check', { account: ACCOUNT });
+    assert.equal(ok.status, 200);
+    const missing = await call('POST', '/check', { account: OTHER });
+    assert.equal(missing.status, 404);
+    const bad = await call('POST', '/check', { account: 'GABC' });
+    assert.equal(bad.status, 400);
+  });
+
+  it('raises the alarm on chain when the operator reports a SIM swap', async () => {
+    const swap = await call('POST', '/demo/swap', { account: ACCOUNT, kind: 'sim' });
+    assert.equal(swap.status, 200);
+    assert.equal(swap.json.webhook.status, 200);
+    const report = swap.json.webhook.body.reports[0];
+    assert.equal(report.account, ACCOUNT);
+    assert.ok(report.signals.simSwapAt > 0);
+
+    const status = await call('GET', `/status?account=${ACCOUNT}`);
+    assert.equal(status.json.linked, true);
+    assert.equal(status.json.status.simSwapAt, report.signals.simSwapAt);
+  });
+
+  it('keeps the alarm even if a later check says no swap', async () => {
+    const before = await call('GET', `/status?account=${ACCOUNT}`);
+    await call('POST', '/check', { account: ACCOUNT });
+    const afterCheck = await call('GET', `/status?account=${ACCOUNT}`);
+    assert.equal(afterCheck.json.status.simSwapAt, before.json.status.simSwapAt);
+  });
+
+  it('refuses notifications without the shared token', async () => {
+    const res = await call('POST', '/webhooks/camara', { type: 'x.sim-swap.swapped', data: { phoneNumber: PHONE } });
+    assert.equal(res.status, 401);
+    const ignored = await call('POST', '/webhooks/camara', { type: 'something.else' }, { authorization: `Bearer ${TOKEN}` });
+    assert.deepEqual(ignored.json, { ignored: true });
+  });
+
+  it('answers CORS preflight and unknown routes', async () => {
+    const pre = await fetch(`${base}/check`, { method: 'OPTIONS' });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+    const missing = await call('GET', '/nope');
+    assert.equal(missing.status, 404);
+  });
+});

@@ -1,0 +1,27 @@
+{
+  "name": "ringfence",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Stellar smart wallet that checks with the mobile network for SIM swaps before money moves",
+  "author": "Adekunle Bamidele",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AdekunleBamz/ringfence.git"
+  },
+  "workspaces": [
+    "oracle",
+    "app"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "deploy:testnet": "bash scripts/deploy-testnet.sh",
+    "dev": "node scripts/dev.mjs",
+    "test": "npm run test:contracts && npm run test:oracle && npm run test:app",
+    "test:contracts": "cargo test --manifest-path contracts/Cargo.toml",
+    "test:oracle": "npm run test --workspace oracle",
+    "test:app": "npm run test --workspace app"
+  }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "ringfence-policy"
+description = "OpenZeppelin smart-account policy that gates payments, signer changes and recovery on the carrier's SIM and device swap signals"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+stellar-accounts = { workspace = true }
+ringfence-core = { workspace = true }
+ringfence-shared = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+carrier-registry = { path = "../carrier-registry" }

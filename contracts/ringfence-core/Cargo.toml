@@ -1,0 +1,16 @@
+[package]
+name = "ringfence-core"
+description = "Pure decision logic for Ringfence: when the carrier's SIM and device swap signals allow an action"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+# No dependencies on purpose: this crate is the part of Ringfence that decides
+# whether money may move, so it stays small enough to read in one sitting and
+# its tests run with a plain `cargo test`.
+[dependencies]

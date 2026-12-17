@@ -1,0 +1,111 @@
+/**
+ * What the app shows about the carrier status. A preview only: the contract
+ * makes the real decision (contracts/ringfence-core). Kept free of SDK imports
+ * so it can be unit-tested with plain Node.
+ */
+
+export type CarrierStatus = {
+  simSwapAt: number;
+  simWindowSecs: number;
+  deviceSwapAt: number;
+  checkedAt: number;
+};
+
+export type GuardSettings = {
+  dailyAllowanceXlm: number;
+  simCooldownHours: number;
+  deviceCooldownHours: number;
+  maxStatusAgeMinutes: number;
+};
+
+/** The rules the app installs. Shown to the user before they turn Ringfence on. */
+export const DEFAULT_GUARD: GuardSettings = {
+  dailyAllowanceXlm: 20,
+  simCooldownHours: 72,
+  deviceCooldownHours: 24,
+  maxStatusAgeMinutes: 10,
+};
+
+export type Verdict =
+  | { state: 'none'; title: string; detail: string }
+  | { state: 'clear'; title: string; detail: string }
+  | { state: 'stale'; title: string; detail: string }
+  | { state: 'cannot-vouch'; title: string; detail: string }
+  | { state: 'locked'; title: string; detail: string; until: number; cause: 'sim' | 'device' };
+
+export function verdict(now: number, status: CarrierStatus | null, s: GuardSettings): Verdict {
+  if (!status) {
+    return { state: 'none', title: 'No carrier check yet', detail: 'Link a phone to start.' };
+  }
+  const simUntil = status.simSwapAt + s.simCooldownHours * 3600;
+  if (status.simSwapAt > 0 && now < simUntil) {
+    return {
+      state: 'locked',
+      cause: 'sim',
+      until: simUntil,
+      title: 'Locked: SIM swapped',
+      detail: 'The network reported a new SIM on this number. Payments and account changes stay locked until the cooldown ends.',
+    };
+  }
+  const deviceUntil = status.deviceSwapAt + s.deviceCooldownHours * 3600;
+  if (s.deviceCooldownHours > 0 && status.deviceSwapAt > 0 && now < deviceUntil) {
+    return {
+      state: 'locked',
+      cause: 'device',
+      until: deviceUntil,
+      title: 'Locked: new device',
+      detail: 'The network saw this SIM move to a different phone. Payments and account changes stay locked until the cooldown ends.',
+    };
+  }
+  if (status.simSwapAt === 0 && status.simWindowSecs < s.simCooldownHours * 3600) {
+    return {
+      state: 'cannot-vouch',
+      title: "Carrier can't vouch",
+      detail: "The operator didn't confirm enough SIM history, so only payments within the daily allowance go through.",
+    };
+  }
+  if (now - status.checkedAt > s.maxStatusAgeMinutes * 60) {
+    return {
+      state: 'stale',
+      title: 'Clear, check is old',
+      detail: 'Small payments go through. Larger ones run a fresh carrier check first.',
+    };
+  }
+  return { state: 'clear', title: 'Clear', detail: 'No SIM or device swap reported. Everything goes through.' };
+}
+
+/** Contract error codes (RingfenceError and RegistryError) in words the user can act on. */
+const ERRORS: Record<number, [string, string]> = {
+  3900: ['Ringfence is off for this rule', 'Turn Ringfence on first.'],
+  3901: ['Ringfence is already on', 'Nothing to do.'],
+  3902: ['Invalid settings', 'Cooldowns and the status age must be above zero.'],
+  3903: ['Not signed', 'A signer of this account has to approve the action.'],
+  3904: ['No carrier check yet', 'Link a phone and run a carrier check first.'],
+  3905: ['Carrier check from the future', "The oracle's clock is off. Run the check again."],
+  3906: ['Carrier check too old', 'Run a fresh carrier check, then try again.'],
+  3907: ['Blocked: SIM swapped recently', 'The network reported a new SIM on this number, so the contract refused.'],
+  3908: ['Blocked: new device on this number', 'The network saw this SIM in a different phone, so the contract refused.'],
+  3909: ["Blocked: carrier can't vouch", "The operator didn't confirm enough SIM history for a payment this size."],
+  3910: ['Invalid amount', 'Amounts must be positive.'],
+  3911: ['Recovery key can only change signers', 'Use your passkey for payments.'],
+  3920: ['Phone not linked', 'Link a phone before the oracle can report on it.'],
+  3921: ['Carrier check from the future', "The oracle's clock is off."],
+  3922: ['Out-of-order check', 'A newer carrier check is already on chain.'],
+};
+
+export type Explained = { code: number | null; title: string; detail: string };
+
+/** Pull a contract error code out of whatever the SDK threw or returned. */
+export function explainError(err: unknown): Explained {
+  const raw =
+    err && typeof err === 'object' && 'contractCode' in err && typeof err.contractCode === 'number'
+      ? `#${err.contractCode}`
+      : err instanceof Error
+        ? err.message
+        : String(err);
+  const match = /Error\(Contract, #(\d+)\)|#(\d{4})\b/.exec(raw);
+  const code = match ? Number(match[1] ?? match[2]) : null;
+  const known = code !== null ? ERRORS[code] : undefined;
+  if (known) return { code, title: known[0], detail: known[1] };
+  return { code, title: 'Something went wrong', detail: raw.slice(0, 240) };
+}

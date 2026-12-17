@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { parseSwapEvent } from '../src/cloudevents.ts';
+import { OtpBook } from '../src/otp.ts';
+import { maskPhone, normalizePhone, phoneHash } from '../src/phone.ts';
+import { signalsFromEvent, toSignals, UNBOUNDED_WINDOW_SECS } from '../src/signals.ts';
+
+const PEPPER = 'test-pepper-0123456789';
+
+describe('phone', () => {
+  it('normalizes common formats to E.164', () => {
+    assert.equal(normalizePhone('+234 803 123 4567'), '+2348031234567');
+    assert.equal(normalizePhone('+1 (555) 010-0000'), '+15550100000');
+  });
+
+  it('rejects numbers without a country code', () => {
+    assert.throws(() => normalizePhone('08031234567'));
+    assert.throws(() => normalizePhone('+0123456789'));
+    assert.throws(() => normalizePhone(''));
+  });
+
+  it('hashes with the pepper, so the chain never sees the number', () => {
+    const a = phoneHash('+2348031234567', PEPPER);
+    assert.match(a, /^[0-9a-f]{64}$/);
+    assert.equal(a, phoneHash('+2348031234567', PEPPER));
+    assert.notEqual(a, phoneHash('+2348031234567', `${PEPPER}x`));
+    assert.notEqual(a, phoneHash('+2348031234568', PEPPER));
+  });
+
+  it('refuses a weak pepper', () => {
+    assert.throws(() => phoneHash('+2348031234567', 'short'));
+  });
+
+  it('masks numbers for logs', () => {
+    assert.equal(maskPhone('+2348031234567'), '+234••••••4567');
+  });
+});
+
+describe('toSignals', () => {
+  const at = 1_800_000_000;
+
+  it('uses the swap date when the carrier gives one', () => {
+    const s = toSignals({ latestSimChange: '2027-01-15T08:00:00Z' }, { latestDeviceChange: '2027-01-14T08:00:00Z' }, at);
+    assert.equal(s.simSwapAt, Date.parse('2027-01-15T08:00:00Z') / 1000);
+    assert.equal(s.simWindowSecs, UNBOUNDED_WINDOW_SECS);
+    assert.equal(s.deviceSwapAt, Date.parse('2027-01-14T08:00:00Z') / 1000);
+    assert.equal(s.checkedAt, at);
+  });
+
+  it('turns "null + monitoredPeriod" into a vouched window', () => {
+    const s = toSignals({ latestSimChange: null, monitoredPeriod: 120 }, null, at);
+    assert.deepEqual(s, { simSwapAt: 0, simWindowSecs: 120 * 86_400, deviceSwapAt: 0, checkedAt: at });
+  });
+
+  it('fails closed on a bare null', () => {
+    const s = toSignals({ latestSimChange: null }, null, at);
+    assert.equal(s.simWindowSecs, 0);
+  });
+
+  it('rejects garbage timestamps', () => {
+    assert.throws(() => toSignals({ latestSimChange: 'yesterday' }, null, at));
+  });
+
+  it('builds fail-closed signals from a notification alone', () => {
+    assert.deepEqual(signalsFromEvent('sim', 100, 200), { simSwapAt: 100, simWindowSecs: 0, deviceSwapAt: 0, checkedAt: 200 });
+    assert.deepEqual(signalsFromEvent('device', 100, 200), { simSwapAt: 0, simWindowSecs: 0, deviceSwapAt: 100, checkedAt: 200 });
+  });
+});
+
+describe('parseSwapEvent', () => {
+  const event = (type: string, data: unknown, time = '2027-01-15T08:00:00Z') => ({
+    id: '1',
+    source: 'urn:test',
+    specversion: '1.0',
+    type,
+    time,
+    data,
+  });
+
+  it('reads SIM and device swap notifications', () => {
+    const sim = parseSwapEvent(event('org.camaraproject.sim-swap-subscriptions.v0.swapped', { phoneNumber: '+2348031234567' }));
+    assert.deepEqual(sim, { kind: 'sim', phoneNumber: '+2348031234567', at: Date.parse('2027-01-15T08:00:00Z') / 1000 });
+    const device = parseSwapEvent(
+      event('org.camaraproject.device-swap-subscriptions.v0.swapped', { device: { phoneNumber: '+2348031234567' } }),
+    );
+    assert.equal(device?.kind, 'device');
+  });
+
+  it('ignores other events and junk', () => {
+    assert.equal(parseSwapEvent(event('org.camaraproject.sim-swap-subscriptions.v0.subscription-ends', {})), null);
+    assert.equal(parseSwapEvent(event('org.camaraproject.sim-swap-subscriptions.v0.swapped', {})), null);
+    assert.equal(parseSwapEvent('nope'), null);
+    assert.equal(parseSwapEvent(null), null);
+  });
+
+  it('falls back to now when the time is missing', () => {
+    const e = parseSwapEvent(event('x.sim-swap.swapped', { phoneNumber: '+2348031234567' }, 'not a date'), () => 42);
+    assert.equal(e?.at, 42);
+  });
+});
+
+describe('OtpBook', () => {
+  it('accepts the right code once', () => {
+    const otp = new OtpBook();
+    const code = otp.issue('C1', '+1');
+    assert.equal(otp.verify('C1', '+1', code), true);
+    assert.equal(otp.verify('C1', '+1', code), false);
+  });
+
+  it('expires codes', () => {
+    let now = 0;
+    const otp = new OtpBook({ ttlSecs: 60, now: () => now });
+    const code = otp.issue('C1', '+1');
+    now = 61;
+    assert.equal(otp.verify('C1', '+1', code), false);
+  });
+
+  it('locks after five wrong tries', () => {
+    const otp = new OtpBook();
+    const code = otp.issue('C1', '+1');
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) assert.equal(otp.verify('C1', '+1', wrong), false);
+    assert.equal(otp.verify('C1', '+1', code), false);
+  });
+
+  it('binds the code to the account and number', () => {
+    const otp = new OtpBook();
+    const code = otp.issue('C1', '+1');
+    assert.equal(otp.verify('C2', '+1', code), false);
+    assert.equal(otp.verify('C1', '+2', code), false);
+  });
+});

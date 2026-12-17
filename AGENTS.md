@@ -1,0 +1,47 @@
+# AGENTS.md
+
+Ringfence is a Stellar smart-wallet policy that blocks large payments and account changes when the mobile operator reports a recent SIM or device swap. See README.md for the full picture.
+
+## How to run
+
+Prerequisites: Node.js >= 22.12, Rust with `wasm32v1-none`, Stellar CLI >= 23, a browser with passkeys.
+
+```bash
+npm install
+npm run deploy:testnet   # builds + deploys contracts to testnet, writes oracle/.env and app/.env
+npm run dev              # oracle :8787 (+ mock CAMARA operator :8788) and app :5173
+```
+
+No secrets are needed beyond what the deploy script generates. `.env` files are git-ignored. Templates are `oracle/.env.example` and `app/.env.example`.
+
+To run the oracle alone without a chain: `cd oracle && DRY_RUN=1 npm start`.
+
+## How to test
+
+```bash
+npm test                 # all of the below
+npm run test:contracts   # cargo test (ringfence-core, carrier-registry, ringfence-policy)
+npm run test:oracle      # node:test via tsx: units + full HTTP flow against the mock operator
+npm run test:app         # node:test via tsx: status preview and error mapping
+```
+
+## How to verify on chain
+
+1. Contract IDs are in `app/.env` (`VITE_REGISTRY_ID`, `VITE_POLICY_ID`) and in the README's Testnet deployment table.
+2. The app's activity log links every step to its transaction on stellar.expert (testnet).
+3. `registry.status(account)` returns the stored carrier answer. `policy.params(account, 0)` returns the installed rule.
+4. Refused payments fail in simulation with `Error(Contract, #39xx)` and never reach the ledger.
+
+## Conventions
+
+- Contracts: Rust 2021, `soroban-sdk` 28.0.0, `stellar-accounts` =0.8.0. The pin matters: the policy decodes the `ContextRule` passed by deployed v0.8.0 accounts (WASM `c514d35e…`).
+- Decision rules live only in `contracts/ringfence-core`. Change and test them there. The policy contract only maps Soroban contexts onto them.
+- Policy state is keyed by (smart account, context rule ID). Errors use 3900-3922.
+- The oracle is TypeScript ESM run by `tsx` (no build step), with erasable syntax only. External input is validated at the HTTP edge in `oracle/src/server.ts`.
+- `app/src/lib/wallet.ts` is the only file that touches Smart Account Kit.
+
+## Gotchas
+
+- Alarms can't be cleared by design. Use "start over" in the app to rerun the demo with a new wallet.
+- With the policy installed, re-link a phone through the account's `execute`, not a direct `registry.link` (Soroban re-entry rule).
+- The registry rejects oracle reports stamped more than 300 s ahead of ledger time.

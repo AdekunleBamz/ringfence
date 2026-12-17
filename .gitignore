@@ -1,0 +1,12 @@
+node_modules/
+dist/
+contracts/target/
+
+# Secrets and local state
+.env
+.env.local
+oracle/data/
+.stellar/
+
+*.log
+.DS_Store

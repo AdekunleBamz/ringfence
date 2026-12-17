@@ -1,0 +1,15 @@
+[package]
+name = "ringfence-shared"
+description = "Types and client interface shared by the Ringfence carrier registry and policy"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+ringfence-core = { workspace = true }

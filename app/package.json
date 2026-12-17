@@ -1,0 +1,30 @@
+{
+  "name": "@ringfence/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ringfence web app: a passkey smart wallet that checks with the mobile network before money moves",
+  "author": "Adekunle Bamidele",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "tsx --test src/lib/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "smart-account-kit": "latest"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vite": "^7.1.0"
+  }
+}

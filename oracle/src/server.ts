@@ -1,0 +1,251 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { Carrier } from './carrier.ts';
+import { CarrierError } from './carrier.ts';
+import { parseSwapEvent } from './cloudevents.ts';
+import type { OtpBook } from './otp.ts';
+import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
+import type { Registry } from './registry.ts';
+import { signalsFromEvent, type CarrierSignals } from './signals.ts';
+import type { Link, LinkStore } from './store.ts';
+
+export type OracleDeps = {
+  registry: Registry;
+  carrier: Carrier;
+  store: LinkStore;
+  otp: OtpBook;
+  pepper: string;
+  /** 'mock' enables /demo routes and returns one-time codes to the app. */
+  mode: 'mock' | 'camara';
+  /** Base URL of the mock operator, for /demo/swap. */
+  mockCamaraUrl?: string | null;
+  /** Shared secret the operator must send with notifications. */
+  webhookToken?: string | null;
+  corsOrigin?: string;
+  now?: () => number;
+  log?: (line: string) => void;
+};
+
+/** An error with an HTTP status and a stable code for the app to show. */
+class HttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const STELLAR_CONTRACT = /^C[A-Z2-7]{55}$/;
+const MAX_BODY_BYTES = 64 * 1024;
+
+type Handler = (req: IncomingMessage, url: URL) => Promise<unknown>;
+
+export function createOracleServer(deps: OracleDeps): Server {
+  const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
+  const log = deps.log ?? ((line: string) => console.log(line));
+
+  /** Ask the carrier, then write the answer on chain. */
+  async function checkAndReport(link: Link): Promise<{ txHash: string; signals: CarrierSignals }> {
+    let signals: CarrierSignals;
+    try {
+      signals = await deps.carrier.signals(link.phone);
+    } catch (err) {
+      const status = err instanceof CarrierError ? err.status : 0;
+      throw new HttpError(502, 'CARRIER_UNAVAILABLE', `Carrier lookup failed (${status}): ${(err as Error).message}`);
+    }
+    const txHash = await reportOrThrow(link.account, signals);
+    log(`[check] ${short(link.account)} ${maskPhone(link.phone)} sim=${signals.simSwapAt} device=${signals.deviceSwapAt} tx=${txHash}`);
+    return { txHash, signals };
+  }
+
+  async function reportOrThrow(account: string, signals: CarrierSignals): Promise<string> {
+    try {
+      return await deps.registry.report(account, signals);
+    } catch (err) {
+      throw new HttpError(502, 'CHAIN_WRITE_FAILED', (err as Error).message);
+    }
+  }
+
+  function linked(account: string): Link {
+    const link = deps.store.get(account);
+    if (!link) throw new HttpError(404, 'NOT_LINKED', 'This account has no verified phone yet');
+    return link;
+  }
+
+  const routes: Record<string, Handler> = {
+    'GET /health': async () => ({
+      ok: true,
+      mode: deps.mode,
+      carrier: deps.carrier.name,
+      oracle: deps.registry.oracleAddress,
+      registry: deps.registry.contractId,
+    }),
+
+    /** Step 1 of linking: issue a one-time code for the number. */
+    'POST /link/start': async (req) => {
+      const body = await readJson(req);
+      const account = accountFrom(body);
+      const phone = phoneFrom(body);
+      const code = deps.otp.issue(account, phone);
+      log(`[link] code issued for ${short(account)} ${maskPhone(phone)}`);
+      return {
+        phoneHash: phoneHash(phone, deps.pepper),
+        // Demo only: a real deployment sends the code to the phone instead.
+        devCode: deps.mode === 'mock' ? code : undefined,
+      };
+    },
+
+    /**
+     * Step 2: the owner has signed `registry.link(account, phoneHash)` on
+     * chain. Check the code and the on-chain link, then run the first carrier
+     * check so the account starts with a status.
+     */
+    'POST /link/verify': async (req) => {
+      const body = await readJson(req);
+      const account = accountFrom(body);
+      const phone = phoneFrom(body);
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (!deps.otp.verify(account, phone, code)) {
+        throw new HttpError(400, 'BAD_CODE', 'That code is wrong or expired');
+      }
+      const hash = phoneHash(phone, deps.pepper);
+      const onChain = await deps.registry.phoneOf(account);
+      if (onChain !== hash) {
+        throw new HttpError(409, 'NOT_LINKED_ON_CHAIN', 'Sign registry.link for this number first');
+      }
+      const link: Link = { account, phone, phoneHash: hash, verifiedAt: now() };
+      deps.store.set(link);
+      return { phoneHash: hash, phone: maskPhone(phone), ...(await checkAndReport(link)) };
+    },
+
+    /** A fresh carrier check, written on chain. Apps call this before big actions. */
+    'POST /check': async (req) => {
+      const body = await readJson(req);
+      return checkAndReport(linked(accountFrom(body)));
+    },
+
+    'GET /status': async (_req, url) => {
+      const account = url.searchParams.get('account') ?? '';
+      if (!STELLAR_CONTRACT.test(account)) throw new HttpError(400, 'BAD_ACCOUNT', 'account must be a C... address');
+      const link = deps.store.get(account);
+      return {
+        linked: Boolean(link),
+        phone: link ? maskPhone(link.phone) : null,
+        status: await deps.registry.status(account),
+        now: now(),
+      };
+    },
+
+    /**
+     * The tripwire. Operators push SIM and device swap notifications here
+     * (CAMARA subscriptions). Every account on that number gets a report
+     * within seconds, which locks it until the cooldown ends.
+     */
+    'POST /webhooks/camara': async (req) => {
+      if (deps.webhookToken && req.headers.authorization !== `Bearer ${deps.webhookToken}`) {
+        throw new HttpError(401, 'UNAUTHORIZED', 'Bad webhook token');
+      }
+      const event = parseSwapEvent(await readJson(req), now);
+      if (!event) return { ignored: true };
+      const phone = normalizePhone(event.phoneNumber);
+      const reports = [];
+      for (const link of deps.store.accountsForPhone(phone)) {
+        let signals: CarrierSignals;
+        try {
+          signals = await deps.carrier.signals(phone);
+        } catch {
+          // The notification alone is enough to raise the alarm.
+          signals = signalsFromEvent(event.kind, event.at, now());
+        }
+        const txHash = await reportOrThrow(link.account, signals);
+        log(`[tripwire] ${event.kind} swap on ${maskPhone(phone)} -> ${short(link.account)} tx=${txHash}`);
+        reports.push({ account: link.account, txHash, signals });
+      }
+      return { event: { kind: event.kind, at: event.at }, reports };
+    },
+
+    /** Demo only: ask the mock operator to swap this account's SIM or device. */
+    'POST /demo/swap': async (req) => {
+      if (deps.mode !== 'mock' || !deps.mockCamaraUrl) {
+        throw new HttpError(404, 'NOT_FOUND', 'Demo routes only exist in mock mode');
+      }
+      const body = await readJson(req);
+      const link = linked(accountFrom(body));
+      const kind = body.kind === 'device' ? 'device' : 'sim';
+      const res = await fetch(`${deps.mockCamaraUrl}/_mock/swap`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: link.phone, kind }),
+      });
+      if (!res.ok) throw new HttpError(502, 'MOCK_FAILED', `Mock operator returned ${res.status}`);
+      return res.json();
+    },
+  };
+
+  return createServer(async (req, res) => {
+    const origin = deps.corsOrigin ?? '*';
+    res.setHeader('access-control-allow-origin', origin);
+    res.setHeader('access-control-allow-headers', 'content-type, authorization');
+    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204).end();
+      return;
+    }
+
+    const url = new URL(req.url ?? '/', 'http://oracle');
+    const handler = routes[`${req.method} ${url.pathname}`];
+    try {
+      if (!handler) throw new HttpError(404, 'NOT_FOUND', `No route ${req.method} ${url.pathname}`);
+      send(res, 200, await handler(req, url));
+    } catch (err) {
+      const e = err instanceof HttpError ? err : new HttpError(400, 'BAD_REQUEST', (err as Error).message);
+      if (e.status >= 500) log(`[error] ${e.code}: ${e.message}`);
+      send(res, e.status, { error: { code: e.code, message: e.message } });
+    }
+  });
+}
+
+function accountFrom(body: Record<string, unknown>): string {
+  const account = typeof body.account === 'string' ? body.account.trim() : '';
+  if (!STELLAR_CONTRACT.test(account)) throw new HttpError(400, 'BAD_ACCOUNT', 'account must be a C... smart account address');
+  return account;
+}
+
+function phoneFrom(body: Record<string, unknown>): string {
+  try {
+    return normalizePhone(typeof body.phoneNumber === 'string' ? body.phoneNumber : '');
+  } catch (err) {
+    throw new HttpError(400, 'BAD_PHONE', (err as Error).message);
+  }
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'TOO_LARGE', 'Request body too large');
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (!text) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'BAD_JSON', 'Body must be JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'BAD_JSON', 'Body must be a JSON object');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function send(res: ServerResponse, status: number, payload: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+const short = (account: string) => `${account.slice(0, 4)}…${account.slice(-4)}`;
