@@ -137,10 +137,10 @@ You need Node.js 22.12 or later, Rust with the `wasm32v1-none` target (`rustup t
 git clone https://github.com/AdekunleBamz/ringfence && cd ringfence
 npm install
 npm run deploy:testnet   # builds and deploys both contracts, writes oracle/.env and app/.env
-npm run dev              # oracle on :8787 (mock operator on :8788), app on http://127.0.0.1:5173
+npm run dev              # oracle on :8787 (mock operator on :8788), app on http://localhost:5173
 ```
 
-Then, in the app:
+Then open http://localhost:5173 (not 127.0.0.1: passkeys don't work on IP addresses) and:
 
 1. Create a wallet. Your browser asks for a passkey, and the wallet is funded with testnet XLM.
 2. Link any number in international format, e.g. `+2348031234567`. In demo mode the code fills itself in.

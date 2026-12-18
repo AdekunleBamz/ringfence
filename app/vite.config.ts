@@ -5,5 +5,6 @@ export default defineConfig({
   plugins: [react()],
   // Some Stellar packages still reference Node's `global`.
   define: { global: 'globalThis' },
-  server: { port: 5173, host: '127.0.0.1' },
+  // Open the app on http://localhost:5173. Passkeys (WebAuthn) refuse raw IP addresses.
+  server: { port: 5173, host: 'localhost', strictPort: true },
 });

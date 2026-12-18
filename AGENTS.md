@@ -9,7 +9,7 @@ Prerequisites: Node.js >= 22.12, Rust with `wasm32v1-none`, Stellar CLI >= 23, a
 ```bash
 npm install
 npm run deploy:testnet   # builds + deploys contracts to testnet, writes oracle/.env and app/.env
-npm run dev              # oracle :8787 (+ mock CAMARA operator :8788) and app :5173
+npm run dev              # oracle :8787 (+ mock CAMARA operator :8788) and app on http://localhost:5173
 ```
 
 No secrets are needed beyond what the deploy script generates. `.env` files are git-ignored. Templates are `oracle/.env.example` and `app/.env.example`.
@@ -41,6 +41,8 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 - `app/src/lib/wallet.ts` is the only file that touches Smart Account Kit.
 
 ## Gotchas
+
+- Open the app on `localhost`, not `127.0.0.1`: WebAuthn passkeys refuse IP addresses.
 
 - Alarms can't be cleared by design. Use "start over" in the app to rerun the demo with a new wallet.
 - With the policy installed, re-link a phone through the account's `execute`, not a direct `registry.link` (Soroban re-entry rule).
