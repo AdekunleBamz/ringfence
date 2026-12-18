@@ -111,19 +111,21 @@ The decision rules live in [`contracts/ringfence-core`](contracts/ringfence-core
 
 ## Testnet deployment
 
-<!-- Fill these in after `npm run deploy:testnet` and one run of the demo. -->
+Deployed to Stellar testnet on 18 December 2026.
 
-| Contract | ID |
+| Part | Address |
 | --- | --- |
-| Carrier registry | `C...` |
-| Ringfence policy | `C...` |
+| Carrier registry | [`CD7SZFBFM4XVOGIDK6YLBDSBJ6U7JLYW7CQZOGU7JUZ4Q7S4IEGLPH46`](https://stellar.expert/explorer/testnet/contract/CD7SZFBFM4XVOGIDK6YLBDSBJ6U7JLYW7CQZOGU7JUZ4Q7S4IEGLPH46) |
+| Ringfence policy | [`CBR5GP2TNVBTTLD2M4TJNQH4DCIOHIXZNMFCJFKPNK3FUBTWCOKS7MVT`](https://stellar.expert/explorer/testnet/contract/CBR5GP2TNVBTTLD2M4TJNQH4DCIOHIXZNMFCJFKPNK3FUBTWCOKS7MVT) |
+| Oracle account (the only key the registry accepts reports from) | [`GBQHCZVKMB6GZT5PCKABFKUU5NEAIAGFMGFC7VAKP6LN62O4SXDZZ4A4`](https://stellar.expert/explorer/testnet/account/GBQHCZVKMB6GZT5PCKABFKUU5NEAIAGFMGFC7VAKP6LN62O4SXDZZ4A4) |
 
-Example transactions:
+<!-- Example transactions: fill in after the first live demo run, then remove this comment.
 
 - Phone linked: `...`
 - Carrier check recorded: `...`
 - SIM swap alarm recorded: `...`
 - Payment allowed under the policy: `...`
+-->
 
 A refused payment never reaches the ledger. Transaction simulation fails with `Error(Contract, #3907)`, and the app's activity log shows it.
 
