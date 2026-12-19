@@ -103,7 +103,8 @@ The decision rules live in [`contracts/ringfence-core`](contracts/ringfence-core
 | Ringfence policy contract | Real, deployed on testnet |
 | Carrier registry contract | Real, deployed on testnet |
 | Oracle: checks, tripwire, on-chain reports | Real |
-| Passkey wallet, fee sponsorship | Real (Smart Account Kit testnet relayer) |
+| Passkey wallet | Real (Smart Account Kit 0.11, OpenZeppelin smart account v0.8) |
+| Transaction fees | Paid by a testnet-only fee-payer account the deploy script creates. Stellar's public testnet relayer only serves its own demo site |
 | Mobile operator | **Mocked by default.** A local server that implements CAMARA SIM Swap v1 and Device Swap v1, including swap notifications. Set `CARRIER_MODE=camara` to call a real provider |
 | SMS delivery of link codes | **Not built.** In demo mode the code appears in the app |
 | Phone-recovery rule | Contract supports it (`Mode::Recovery`). Not wired into the app yet |
@@ -136,7 +137,7 @@ You need Node.js 22.12 or later, Rust with the `wasm32v1-none` target (`rustup t
 ```bash
 git clone https://github.com/AdekunleBamz/ringfence && cd ringfence
 npm install
-npm run deploy:testnet   # builds and deploys both contracts, writes oracle/.env and app/.env
+npm run deploy:testnet   # builds and deploys both contracts, sets up a testnet fee payer, writes oracle/.env and app/.env
 npm run dev              # oracle on :8787 (mock operator on :8788), app on http://localhost:5173
 ```
 
@@ -147,6 +148,8 @@ Then open http://localhost:5173 (not 127.0.0.1: passkeys don't work on IP addres
 3. Turn on Ringfence.
 4. Send 5 XLM: it goes through. Send 50 XLM: the app runs a carrier check first, then it goes through.
 5. Click **Swap my SIM**, then send 5 XLM again. The contract refuses it with error #3907.
+
+**Already deployed before December 19?** Run `npm run setup:fee-payer` once, then restart `npm run dev`. It creates the testnet account that pays the app's fees.
 
 **Passkeys on Linux.** Linux has no built-in passkey store, so use Chrome and save the passkey in Google Password Manager, on your phone (scan the QR code) or on a USB security key. For a quick test without any of those, open Chrome DevTools, go to More tools, then WebAuthn, enable the virtual authenticator environment, and add an authenticator with transport `internal`, resident keys and user verification. Keep DevTools open for the whole run, because that passkey disappears when it closes.
 

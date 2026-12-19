@@ -42,7 +42,8 @@ function getKit(): Kit {
     networkPassphrase: config.networkPassphrase,
     accountWasmHash: config.accountWasmHash,
     webauthnVerifierAddress: config.webauthnVerifier,
-    relayerUrl: config.relayerUrl,
+    deployerSecret: config.deployerSecret || undefined,
+    relayerUrl: config.relayerUrl || undefined,
     rpName: 'Ringfence',
     storage: new IndexedDBStorage(),
   }) as unknown as Kit;

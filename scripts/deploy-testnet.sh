@@ -51,6 +51,9 @@ node scripts/set-env.mjs oracle/.env oracle/.env.example \
 node scripts/set-env.mjs app/.env app/.env.example \
   VITE_REGISTRY_ID="$REGISTRY_ID" VITE_POLICY_ID="$POLICY_ID"
 
+echo "-> Fee payer for the app"
+bash scripts/setup-fee-payer.sh
+
 cat <<EOF
 
 Done.
