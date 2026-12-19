@@ -75,6 +75,24 @@ export function createOracleServer(deps: OracleDeps): Server {
   }
 
   const routes: Record<string, Handler> = {
+    'GET /': async () => ({
+      name: 'ringfence-oracle',
+      ok: true,
+      mode: deps.mode,
+      carrier: deps.carrier.name,
+      oracle: deps.registry.oracleAddress,
+      registry: deps.registry.contractId,
+      routes: [
+        'GET /health',
+        'GET /status?account=C...',
+        'POST /link/start',
+        'POST /link/verify',
+        'POST /check',
+        'POST /webhooks/camara',
+        ...(deps.mode === 'mock' ? ['POST /demo/swap'] : []),
+      ],
+    }),
+
     'GET /health': async () => ({
       ok: true,
       mode: deps.mode,
