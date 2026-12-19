@@ -1,11 +1,15 @@
-// Prepares the web app's settings for the live demo on Vercel.
+// Prepares the live demo's settings.
 //
 //   npm run live:env -- https://<your-oracle>.onrender.com
 //
-// Creates (once) a testnet-only fee payer just for the live site, checks that
-// the live oracle answers with the right key, and writes .live/vercel.env
-// (git-ignored) to paste into Vercel. The fee payer's key ends up in the public
-// app, so it must never hold anything but testnet XLM.
+// Writes two git-ignored files:
+//   .live/render.env  FEE_PAYER_SECRET for the oracle on Render (the only secret)
+//   .live/vercel.env  the web app's settings for Vercel, with no secrets
+//
+// The fee payer is a testnet-only account that pays the app's fees through the
+// oracle's POST /relay, so the browser never holds a key. It's a new account,
+// `ringfence-relay`: the older `ringfence-live-fee-payer` key was shipped inside
+// the public web app, so treat it as burned and don't reuse it.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -13,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const FEE_PAYER = process.env.LIVE_FEE_PAYER_KEY ?? 'ringfence-live-fee-payer';
+const FEE_PAYER = process.env.LIVE_FEE_PAYER_KEY ?? 'ringfence-relay';
 const ORACLE_KEY = process.env.ORACLE_KEY ?? 'ringfence-oracle';
 
 const fail = (message) => {
@@ -38,7 +42,7 @@ try {
   fail("Missing 'stellar' CLI. See README, How to run.");
 }
 
-// 1. A separate fee payer for the live site, so the local one stays private.
+// 1. The live oracle's fee payer. It stays on the server.
 let created = false;
 try {
   stellar('keys', 'address', FEE_PAYER);
@@ -54,7 +58,26 @@ try {
   secret = stellar('keys', 'show', FEE_PAYER); // older CLIs
 }
 
-// 2. Is the live oracle up, and does it sign with the key the registry accepts?
+// 2. The web app's settings: what differs from its built-in testnet defaults, plus the oracle's address.
+const vars = {};
+for (const [key, value] of Object.entries(local)) {
+  if (!key.startsWith('VITE_') || !value) continue;
+  if (['VITE_ORACLE_URL', 'VITE_DEPLOYER_SECRET', 'VITE_RELAYER_URL'].includes(key)) continue;
+  if (defaults[key] === value) continue;
+  vars[key] = value;
+}
+vars.VITE_ORACLE_URL = oracleUrl;
+
+const line = ([key, value]) => `${key}=${/[\s#;"']/.test(value) ? JSON.stringify(value) : value}`;
+mkdirSync(join(root, '.live'), { recursive: true });
+writeFileSync(join(root, '.live/render.env'), `FEE_PAYER_SECRET=${secret}\n`, { mode: 0o600 });
+writeFileSync(join(root, '.live/vercel.env'), `${Object.entries(vars).map(line).join('\n')}\n`, { mode: 0o600 });
+
+console.log(`${created ? 'Created and funded' : 'Using'} the live fee payer ${feePayer} (testnet only).`);
+console.log('Wrote .live/render.env (FEE_PAYER_SECRET, for Render) and .live/vercel.env (no secrets, for Vercel).');
+console.log(`Vercel settings: ${Object.keys(vars).join(', ')}.`);
+
+// 3. Is the live oracle up, signing with the registry's key, and paying fees from this account?
 let expectedOracle = null;
 try {
   expectedOracle = stellar('keys', 'address', ORACLE_KEY);
@@ -63,7 +86,7 @@ try {
 }
 let health = null;
 try {
-  console.log(`Checking ${oracleUrl}/health (a sleeping free server can take a minute to wake up)...`);
+  console.log(`\nChecking ${oracleUrl}/health (a sleeping free server can take a minute to wake up)...`);
   const res = await fetch(`${oracleUrl}/health`, { signal: AbortSignal.timeout(90_000) });
   health = res.ok ? await res.json() : null;
   if (!health) console.warn(`The oracle answered ${res.status}. Check the Render logs.`);
@@ -79,23 +102,11 @@ if (health) {
     console.warn(`Warning: the live oracle signs as ${health.oracle}, but the registry only accepts ${expectedOracle}.`);
     console.warn('Set ORACLE_SECRET on Render to the value in oracle/.env.');
   }
+  if (health.feeRelay === feePayer) {
+    console.log(`Fees: the live oracle pays them from ${feePayer}.`);
+  } else if (!health.feeRelay) {
+    console.log('Fees: the live oracle has no fee payer yet. Add FEE_PAYER_SECRET from .live/render.env on Render.');
+  } else {
+    console.warn(`Warning: the live oracle pays fees from ${health.feeRelay}, not ${feePayer}. Update FEE_PAYER_SECRET on Render.`);
+  }
 }
-
-// 3. The app's settings: what differs from its built-in testnet defaults, plus the live values.
-const vars = {};
-for (const [key, value] of Object.entries(local)) {
-  if (!key.startsWith('VITE_') || !value) continue;
-  if (['VITE_ORACLE_URL', 'VITE_DEPLOYER_SECRET', 'VITE_RELAYER_URL'].includes(key)) continue;
-  if (defaults[key] === value) continue;
-  vars[key] = value;
-}
-vars.VITE_ORACLE_URL = oracleUrl;
-vars.VITE_DEPLOYER_SECRET = secret;
-
-const line = ([key, value]) => `${key}=${/[\s#;"']/.test(value) ? JSON.stringify(value) : value}`;
-mkdirSync(join(root, '.live'), { recursive: true });
-writeFileSync(join(root, '.live/vercel.env'), `${Object.entries(vars).map(line).join('\n')}\n`, { mode: 0o600 });
-
-console.log(`\n${created ? 'Created and funded' : 'Using'} the live fee payer ${feePayer} (testnet only).`);
-console.log(`Wrote .live/vercel.env with ${Object.keys(vars).join(', ')}.`);
-console.log('Paste its contents into Vercel under Settings > Environment Variables. The folder is git-ignored.');

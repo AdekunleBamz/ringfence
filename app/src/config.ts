@@ -1,5 +1,7 @@
 const env = import.meta.env;
 
+const oracleUrl = ((env.VITE_ORACLE_URL as string | undefined) ?? 'http://127.0.0.1:8787').replace(/\/$/, '');
+
 /** Testnet defaults come from stellar/smart-account-kit (stellar-accounts v0.8.0). */
 export const config = {
   rpcUrl: (env.VITE_RPC_URL as string | undefined) ?? 'https://soroban-testnet.stellar.org',
@@ -11,16 +13,13 @@ export const config = {
   nativeToken:
     (env.VITE_NATIVE_TOKEN_CONTRACT as string | undefined) ?? 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
   /**
-   * Testnet account that pays transaction fees (written by scripts/setup-fee-payer.sh).
-   * Stellar's public testnet relayer only accepts requests from its own demo site, so
-   * a local app pays its own fees. Testnet only: this key ends up in the browser bundle.
+   * Fee relay for Smart Account Kit. The oracle runs one at /relay and pays the
+   * fees from a testnet account on the server, so the browser never holds a key.
    */
-  deployerSecret: (env.VITE_DEPLOYER_SECRET as string | undefined) ?? '',
-  /** Optional fee-sponsoring relayer that accepts this app's origin. */
-  relayerUrl: (env.VITE_RELAYER_URL as string | undefined) ?? '',
+  relayerUrl: ((env.VITE_RELAYER_URL as string | undefined) || `${oracleUrl}/relay`).replace(/\/$/, ''),
   registryId: (env.VITE_REGISTRY_ID as string | undefined) ?? '',
   policyId: (env.VITE_POLICY_ID as string | undefined) ?? '',
-  oracleUrl: ((env.VITE_ORACLE_URL as string | undefined) ?? 'http://127.0.0.1:8787').replace(/\/$/, ''),
+  oracleUrl,
   explorer: 'https://stellar.expert/explorer/testnet',
 };
 
@@ -30,5 +29,5 @@ export const missingConfig: string[] = [
   !config.policyId && 'VITE_POLICY_ID',
 ].filter((v): v is string => Boolean(v));
 
-/** True when nothing can pay transaction fees, so every transaction would fail. */
-export const missingFeePayer = !config.deployerSecret && !config.relayerUrl;
+/** True when fees go through the oracle's own relay (the default). */
+export const usesOracleRelay = config.relayerUrl === `${config.oracleUrl}/relay`;

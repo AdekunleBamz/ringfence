@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { StatusCard } from './components/StatusCard.tsx';
 import { Step } from './components/Step.tsx';
 import { Timeline, type Entry } from './components/Timeline.tsx';
-import { config, missingConfig, missingFeePayer } from './config.ts';
+import { config, missingConfig, usesOracleRelay } from './config.ts';
 import { nowSecs, short } from './lib/format.ts';
 import { oracle, type Health, type StatusView } from './lib/oracle.ts';
 import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
@@ -301,10 +301,10 @@ export function App() {
         <p className="notice">
           Missing {missingConfig.join(', ')} in app/.env. Run <code>npm run deploy:testnet</code> first.
         </p>
-      ) : missingFeePayer ? (
+      ) : usesOracleRelay && health && !health.feeRelay ? (
         <p className="notice">
-          No account to pay transaction fees yet. Run <code>npm run setup:fee-payer</code>, then restart{' '}
-          <code>npm run dev</code>.
+          The oracle has no account to pay transaction fees yet. Run <code>npm run setup:fee-payer</code>, then
+          restart <code>npm run dev</code>.
         </p>
       ) : null}
 

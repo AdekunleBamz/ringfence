@@ -5,6 +5,7 @@ import { parseSwapEvent } from './cloudevents.ts';
 import type { OtpBook } from './otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
 import type { Registry } from './registry.ts';
+import { RelayError } from './relay-rules.ts';
 import { signalsFromEvent, type CarrierSignals } from './signals.ts';
 import type { Link, LinkStore } from './store.ts';
 
@@ -21,8 +22,15 @@ export type OracleDeps = {
   /** Shared secret the operator must send with notifications. */
   webhookToken?: string | null;
   corsOrigin?: string;
+  /** Pays the web app's transaction fees (POST /relay). Absent when no fee payer is set up. */
+  relay?: FeeRelayLike | null;
   now?: () => number;
   log?: (line: string) => void;
+};
+
+export type FeeRelayLike = {
+  readonly address: string;
+  submit(body: Record<string, unknown>, client: string): Promise<{ hash: string; kind?: string }>;
 };
 
 /** An error with an HTTP status and a stable code for the app to show. */
@@ -89,6 +97,7 @@ export function createOracleServer(deps: OracleDeps): Server {
         'POST /link/verify',
         'POST /check',
         'POST /webhooks/camara',
+        ...(deps.relay ? ['POST /relay'] : []),
         ...(deps.mode === 'mock' ? ['POST /demo/swap'] : []),
       ],
     }),
@@ -99,7 +108,21 @@ export function createOracleServer(deps: OracleDeps): Server {
       carrier: deps.carrier.name,
       oracle: deps.registry.oracleAddress,
       registry: deps.registry.contractId,
+      feeRelay: deps.relay?.address ?? null,
     }),
+
+    /**
+     * Fee relay for Smart Account Kit: the app sends a signed call, the oracle's
+     * fee payer wraps and pays for it. Errors use the kit's relayer format.
+     */
+    'POST /relay': async (req) => {
+      if (!deps.relay) {
+        throw new HttpError(503, 'RELAY_OFF', 'This oracle has no fee payer yet. Run npm run setup:fee-payer, then restart it.');
+      }
+      const out = await deps.relay.submit(await readJson(req), clientAddress(req));
+      log(`[relay] ${out.kind ?? 'call'} tx=${out.hash}`);
+      return out;
+    },
 
     /** Step 1 of linking: issue a one-time code for the number. */
     'POST /link/start': async (req) => {
@@ -205,7 +228,8 @@ export function createOracleServer(deps: OracleDeps): Server {
   return createServer(async (req, res) => {
     const origin = deps.corsOrigin ?? '*';
     res.setHeader('access-control-allow-origin', origin);
-    res.setHeader('access-control-allow-headers', 'content-type, authorization');
+    // Smart Account Kit's relayer client also sends X-Client-Name and X-Client-Version.
+    res.setHeader('access-control-allow-headers', 'content-type, authorization, x-client-name, x-client-version');
     res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') {
       res.writeHead(204).end();
@@ -218,11 +242,30 @@ export function createOracleServer(deps: OracleDeps): Server {
       if (!handler) throw new HttpError(404, 'NOT_FOUND', `No route ${req.method} ${url.pathname}`);
       send(res, 200, await handler(req, url));
     } catch (err) {
-      const e = err instanceof HttpError ? err : new HttpError(400, 'BAD_REQUEST', (err as Error).message);
+      const e = asHttpError(err);
       if (e.status >= 500) log(`[error] ${e.code}: ${e.message}`);
-      send(res, e.status, { error: { code: e.code, message: e.message } });
+      // The kit's relayer client reads `message` and `code` at the top level.
+      const payload =
+        url.pathname === '/relay'
+          ? { success: false, code: e.code, message: e.message }
+          : { error: { code: e.code, message: e.message } };
+      send(res, e.status, payload);
     }
   });
+}
+
+/** HttpError as is; the relay's errors keep their status and code; anything else is a bad request. */
+function asHttpError(err: unknown): HttpError {
+  if (err instanceof HttpError) return err;
+  if (err instanceof RelayError) return new HttpError(err.status, err.code, err.message);
+  return new HttpError(400, 'BAD_REQUEST', err instanceof Error ? err.message : String(err));
+}
+
+/** The caller's address for rate limiting: the first X-Forwarded-For hop behind a proxy like Render's. */
+function clientAddress(req: IncomingMessage): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
+  return first || req.socket.remoteAddress || 'unknown';
 }
 
 function accountFrom(body: Record<string, unknown>): string {

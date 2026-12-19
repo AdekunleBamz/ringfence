@@ -20,8 +20,8 @@ To run the oracle alone without a chain: `cd oracle && DRY_RUN=1 npm start`.
 
 ## Live demo hosting
 
-- Oracle on Render: `render.yaml` (New > Blueprint). One web service runs the oracle with the mock operator inside it. Render asks once for `ORACLE_SECRET` (the value in `oracle/.env`) and generates `PHONE_PEPPER` and `WEBHOOK_TOKEN`. Leave `PUBLIC_URL` unset so the mock operator's swap webhook goes over loopback.
-- Web app on Vercel: set the project's Root Directory to `app`. `app/vercel.json` runs `npm ci` (npm installs the whole workspace from the repo root), then the app's own build, and serves `app/dist`. Don't use `--workspace` flags there: Vercel runs commands inside `app/`, where npm can't resolve them. Its settings come from `npm run live:env -- <oracle https URL>`, which makes a separate testnet fee payer (`ringfence-live-fee-payer`) and writes `.live/vercel.env` (git-ignored).
+- Oracle on Render: `render.yaml` (New > Blueprint). One web service runs the oracle with the mock operator inside it. Render asks once for `ORACLE_SECRET` (the value in `oracle/.env`) and `FEE_PAYER_SECRET` (from `.live/render.env`), and generates `PHONE_PEPPER` and `WEBHOOK_TOKEN`. On an existing service, add `FEE_PAYER_SECRET` under Environment. Leave `PUBLIC_URL` unset so the mock operator's swap webhook goes over loopback.
+- Web app on Vercel: set the project's Root Directory to `app`. `app/vercel.json` runs `npm ci` (npm installs the whole workspace from the repo root), then the app's own build, and serves `app/dist`. Don't use `--workspace` flags there: Vercel runs commands inside `app/`, where npm can't resolve them. `npm run live:env -- <oracle https URL>` makes the live oracle's fee payer (`ringfence-relay`) and writes `.live/render.env` (`FEE_PAYER_SECRET` for Render) and `.live/vercel.env` (the app's settings, no secrets). Both are git-ignored. Never reuse `ringfence-live-fee-payer`: an older build shipped that key inside the public app.
 - The free Render plan sleeps when idle, and its disk is wiped on restart, so linked numbers in `data/links.json` can be lost. Alarms already on chain stay.
 
 ## How to test
@@ -51,7 +51,8 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 ## Gotchas
 
 - Open the app on `localhost`, not `127.0.0.1`: WebAuthn passkeys refuse IP addresses.
-- The app pays its own fees with `VITE_DEPLOYER_SECRET` (testnet-only, written by `npm run setup:fee-payer`, git-ignored). Stellar's public testnet relayer refuses other origins with "Origin is not allowed".
+- No key goes to the browser except the passkey. Fees go through the oracle's `POST /relay`, which speaks Smart Account Kit's relayer protocol (`{ func, auth }` in, `{ success, hash }` out) and pays from `FEE_PAYER_SECRET` in `oracle/.env` (written by `npm run setup:fee-payer`). It only pays for smart-account deploys and the wallet's own execute and admin calls; the checks are in `oracle/src/relay-rules.ts`. Stellar's public testnet relayer refuses other origins with "Origin is not allowed".
+- `app/vite.config.ts` refuses to build while a `VITE_` variable named like a secret (SECRET, PRIVATE, SEED, MNEMONIC) is set: Vite inlines `import.meta.env` as a whole object, so any such value would ship in the public app.
 - On Linux, create passkeys in Chrome (Google Password Manager, phone QR code or security key), or use the DevTools WebAuthn virtual authenticator for testing.
 - `smart-account-kit` connects only after a wallet deploys. On page load the app restores the session with `connectWallet()` (no prompt); signing falls back to a passkey prompt.
 - Smart Account Kit drops simulation diagnostic events, so a refused payment reaches the app as `[5001] Re-simulation failed: HostError: Error(Auth, InvalidAction)`. `explainRefusal` in `app/src/lib/verdict.ts` names the reason from the carrier status, using the same rules as the contract.

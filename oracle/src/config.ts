@@ -12,6 +12,8 @@ export type OracleConfig = {
     registryId: string;
     oracleSecret: string;
   };
+  /** Fee relay for the web app (POST /relay). Null when FEE_PAYER_SECRET isn't set, or in a dry run. */
+  relay: { feePayerSecret: string; accountWasmHash: string; maxFeeStroops: bigint } | null;
   carrier:
     | { mode: 'mock'; mockPort: number }
     | {
@@ -25,6 +27,10 @@ export type OracleConfig = {
 
 const TESTNET_RPC = 'https://soroban-testnet.stellar.org';
 const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
+/** Smart-account WASM that Smart Account Kit deploys (OpenZeppelin stellar-accounts v0.8.0). */
+const ACCOUNT_WASM_HASH = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';
+/** 1 XLM: well above what a deploy or wallet call costs on testnet. */
+const RELAY_MAX_FEE_STROOPS = 10_000_000n;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
   const dryRun = env.DRY_RUN === '1';
@@ -47,6 +53,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
           headers: parseHeaders(env.CAMARA_HEADERS),
         };
 
+  const feePayerSecret = env.FEE_PAYER_SECRET?.trim() || '';
+  const accountWasmHash = (env.ACCOUNT_WASM_HASH?.trim() || ACCOUNT_WASM_HASH).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(accountWasmHash)) throw new Error('ACCOUNT_WASM_HASH must be 64 hex characters');
+  const maxFee = env.RELAY_MAX_FEE_STROOPS?.trim();
+  if (maxFee && !/^\d+$/.test(maxFee)) throw new Error('RELAY_MAX_FEE_STROOPS must be a whole number of stroops');
+
   return {
     port,
     publicUrl: (env.PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/$/, ''),
@@ -61,6 +73,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
       registryId: dryRun ? '' : required('REGISTRY_ID'),
       oracleSecret: dryRun ? '' : required('ORACLE_SECRET'),
     },
+    relay:
+      dryRun || !feePayerSecret
+        ? null
+        : { feePayerSecret, accountWasmHash, maxFeeStroops: maxFee ? BigInt(maxFee) : RELAY_MAX_FEE_STROOPS },
     carrier,
   };
 }
