@@ -30,7 +30,7 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 1. Contract IDs are in `app/.env` (`VITE_REGISTRY_ID`, `VITE_POLICY_ID`) and in the README's Testnet deployment table.
 2. The app's activity log links every step to its transaction on stellar.expert (testnet).
 3. `registry.status(account)` returns the stored carrier answer. `policy.params(account, 0)` returns the installed rule.
-4. Refused payments fail in simulation with `Error(Contract, #39xx)` and never reach the ledger.
+4. Refused payments never reach the ledger. The policy runs inside the account's `__check_auth`, so simulation fails with a generic `Error(Auth, InvalidAction)`. The policy's own `Error(Contract, #39xx)` is only in the simulation's diagnostic events.
 
 ## Conventions
 
@@ -46,6 +46,7 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 - The app pays its own fees with `VITE_DEPLOYER_SECRET` (testnet-only, written by `npm run setup:fee-payer`, git-ignored). Stellar's public testnet relayer refuses other origins with "Origin is not allowed".
 - On Linux, create passkeys in Chrome (Google Password Manager, phone QR code or security key), or use the DevTools WebAuthn virtual authenticator for testing.
 - `smart-account-kit` connects only after a wallet deploys. On page load the app restores the session with `connectWallet()` (no prompt); signing falls back to a passkey prompt.
+- Smart Account Kit drops simulation diagnostic events, so a refused payment reaches the app as `[5001] Re-simulation failed: HostError: Error(Auth, InvalidAction)`. `explainRefusal` in `app/src/lib/verdict.ts` names the reason from the carrier status, using the same rules as the contract.
 - Alarms can't be cleared by design. Use "start over" in the app to rerun the demo with a new wallet.
 - With the policy installed, re-link a phone through the account's `execute`, not a direct `registry.link` (Soroban re-entry rule).
 - The registry rejects oracle reports stamped more than 300 s ahead of ledger time.

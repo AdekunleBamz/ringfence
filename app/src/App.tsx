@@ -6,7 +6,7 @@ import { config, missingConfig, missingFeePayer } from './config.ts';
 import { nowSecs, short } from './lib/format.ts';
 import { oracle, type Health, type StatusView } from './lib/oracle.ts';
 import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
-import { DEFAULT_GUARD, explainError, verdict } from './lib/verdict.ts';
+import { DEFAULT_GUARD, explainError, explainRefusal, verdict } from './lib/verdict.ts';
 import * as wallet from './lib/wallet.ts';
 
 const protectedKey = (account: string) => `ringfence.protected.${account}`;
@@ -196,11 +196,12 @@ export function App() {
         const tx = await wallet.execute(config.nativeToken, 'transfer', transferArgs(account, recipient, xlmToStroops(xlm)));
         add({ tone: 'ok', title: `Sent ${xlm} XLM`, detail: `to ${short(recipient, 5)}`, txHash: tx });
       } catch (err) {
-        const why = explainError(err);
+        const why = explainRefusal(err, Math.floor(Date.now() / 1000), view?.status ?? null, DEFAULT_GUARD, xlm);
+        const lead = why.code ? `${xlm} XLM not sent (error #${why.code}).` : `${xlm} XLM not sent.`;
         add({
           tone: why.code ? 'blocked' : 'info',
           title: why.title,
-          detail: `${xlm} XLM refused by the contract${why.code ? ` (error #${why.code})` : ''}. ${why.detail}`,
+          detail: /^Nothing was sent/.test(why.detail) ? why.detail : `${lead} ${why.detail}`,
           txHash: err instanceof wallet.TxFailed ? err.hash : undefined,
         });
       }

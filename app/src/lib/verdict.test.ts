@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DEFAULT_GUARD, explainError, verdict, type CarrierStatus } from './verdict.ts';
+import { DEFAULT_GUARD, explainError, explainRefusal, verdict, type CarrierStatus } from './verdict.ts';
 
 const NOW = 1_800_000_000;
 const clean: CarrierStatus = { simSwapAt: 0, simWindowSecs: 120 * 86_400, deviceSwapAt: 0, checkedAt: NOW - 60 };
@@ -69,5 +69,44 @@ describe('explainError', () => {
     const e = explainError(new Error('network down'));
     assert.equal(e.code, null);
     assert.equal(e.detail, 'network down');
+  });
+});
+
+describe('explainRefusal', () => {
+  // What Smart Account Kit 0.11 throws when the policy refuses inside __check_auth.
+  const authFailed = new Error('[5001] Re-simulation failed: HostError: Error(Auth, InvalidAction)');
+
+  it('names a SIM swap lock as #3907', () => {
+    const e = explainRefusal(authFailed, NOW, { ...clean, simSwapAt: NOW - 120 }, DEFAULT_GUARD, 5);
+    assert.equal(e.code, 3907);
+    assert.match(e.title, /SIM swapped/);
+  });
+
+  it('names a device swap lock as #3908', () => {
+    assert.equal(explainRefusal(authFailed, NOW, { ...clean, deviceSwapAt: NOW - 60 }, DEFAULT_GUARD, 5).code, 3908);
+  });
+
+  it("names a carrier that can't vouch only for payments over the allowance", () => {
+    const weak = { ...clean, simWindowSecs: 0 };
+    assert.equal(explainRefusal(authFailed, NOW, weak, DEFAULT_GUARD, 50).code, 3909);
+    assert.equal(explainRefusal(authFailed, NOW, weak, DEFAULT_GUARD, 5).code, null);
+  });
+
+  it("falls back to a plain refusal when the status doesn't explain it", () => {
+    const e = explainRefusal(authFailed, NOW, clean, DEFAULT_GUARD, 5);
+    assert.equal(e.code, null);
+    assert.equal(e.title, "Refused by the wallet's rules");
+  });
+
+  it('keeps a decoded contract code over the status', () => {
+    const e = explainRefusal(new Error('HostError: Error(Contract, #3906)'), NOW, { ...clean, simSwapAt: NOW - 60 }, DEFAULT_GUARD, 50);
+    assert.equal(e.code, 3906);
+  });
+
+  it('leaves other errors to explainError', () => {
+    const webauthn = new Error('The operation either timed out or was not allowed.');
+    webauthn.name = 'NotAllowedError';
+    const locked = { ...clean, simSwapAt: NOW - 60 };
+    assert.equal(explainRefusal(webauthn, NOW, locked, DEFAULT_GUARD, 5).title, 'Passkey prompt closed or timed out');
   });
 });

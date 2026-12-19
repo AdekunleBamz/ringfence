@@ -95,14 +95,16 @@ const ERRORS: Record<number, [string, string]> = {
 
 export type Explained = { code: number | null; title: string; detail: string };
 
+function errorText(err: unknown): string {
+  if (err && typeof err === 'object' && 'contractCode' in err && typeof err.contractCode === 'number') {
+    return `#${err.contractCode}`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 /** Pull a contract error code out of whatever the SDK threw or returned. */
 export function explainError(err: unknown): Explained {
-  const raw =
-    err && typeof err === 'object' && 'contractCode' in err && typeof err.contractCode === 'number'
-      ? `#${err.contractCode}`
-      : err instanceof Error
-        ? err.message
-        : String(err);
+  const raw = errorText(err);
   const match = /Error\(Contract, #(\d+)\)|#(\d{4})\b/.exec(raw);
   const code = match ? Number(match[1] ?? match[2]) : null;
   const known = code !== null ? ERRORS[code] : undefined;
@@ -113,6 +115,47 @@ export function explainError(err: unknown): Explained {
     if (test.test(name) || test.test(raw)) return { code: null, title, detail };
   }
   return { code, title: 'Something went wrong', detail: raw.slice(0, 240) };
+}
+
+/**
+ * Why the wallet refused a payment. The policy runs inside the wallet's
+ * __check_auth, and Soroban turns any failure there into a generic
+ * Error(Auth, InvalidAction). The policy's own code (#39xx) only shows up in the
+ * simulation's diagnostic events, which the wallet kit doesn't pass on. So for
+ * that generic error, name the reason the carrier status gives: the contract
+ * applies the same rules to the same on-chain status.
+ */
+export function explainRefusal(
+  err: unknown,
+  now: number,
+  status: CarrierStatus | null,
+  s: GuardSettings,
+  xlm: number,
+): Explained {
+  const direct = explainError(err);
+  if ((direct.code !== null && ERRORS[direct.code]) || !/Error\(Auth, InvalidAction\)/.test(errorText(err))) {
+    return direct;
+  }
+  const v = verdict(now, status, s);
+  const code =
+    v.state === 'locked'
+      ? v.cause === 'sim'
+        ? 3907
+        : 3908
+      : v.state === 'none'
+        ? 3904
+        : v.state === 'cannot-vouch' && xlm > s.dailyAllowanceXlm
+          ? 3909
+          : null;
+  if (code !== null) {
+    const [title, detail] = ERRORS[code];
+    return { code, title, detail };
+  }
+  return {
+    code: null,
+    title: "Refused by the wallet's rules",
+    detail: "The wallet's auth check failed (Error(Auth, InvalidAction)). Run a carrier check, then try again.",
+  };
 }
 
 /** Errors that come from the browser or the wallet kit rather than the contracts. */
