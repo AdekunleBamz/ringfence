@@ -35,9 +35,9 @@ The smart account enforces all of this itself. If the policy says no, the transa
 
 These are from my own test runs on Stellar testnet, with the mock operator. I masked my phone number in the second one.
 
-**After a SIM swap.** I pressed **Swap my SIM** in the demo panel. The oracle wrote the alarm on chain within seconds and the wallet locked for 72 hours. Until then nothing goes out, not even 5 XLM.
+**After a SIM swap.** I pressed **Swap my SIM** in the demo panel. The oracle wrote the alarm on chain within seconds and the wallet locked for 72 hours. Then I tried to send 10 XLM, well under the daily allowance, and the contract still refused it (error #3907). The payment never reached the ledger.
 
-![Locked after a SIM swap: the carrier status card is red and shows when the wallet unlocks](docs/screenshots/05-locked.png)
+<p align="center"><img src="docs/screenshots/05-blocked.png" width="526" alt="Locked after a SIM swap: the carrier status card is red, and a 10 XLM payment is blocked with error 3907"></p>
 
 **Setting it up**
 
