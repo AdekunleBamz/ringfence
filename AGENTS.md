@@ -43,7 +43,8 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 ## Gotchas
 
 - Open the app on `localhost`, not `127.0.0.1`: WebAuthn passkeys refuse IP addresses.
-
+- On Linux, create passkeys in Chrome (Google Password Manager, phone QR code or security key), or use the DevTools WebAuthn virtual authenticator for testing.
+- `smart-account-kit` connects only after a wallet deploys. On page load the app restores the session with `connectWallet()` (no prompt); signing falls back to a passkey prompt.
 - Alarms can't be cleared by design. Use "start over" in the app to rerun the demo with a new wallet.
 - With the policy installed, re-link a phone through the account's `execute`, not a direct `registry.link` (Soroban re-entry rule).
 - The registry rejects oracle reports stamped more than 300 s ahead of ledger time.

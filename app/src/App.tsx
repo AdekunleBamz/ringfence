@@ -28,6 +28,8 @@ function describe(s: { simSwapAt: number; deviceSwapAt: number }): string {
 
 export function App() {
   const [account, setAccount] = useState<string | null>(() => wallet.savedAccount());
+  /** Whether this page holds a live connection to the saved wallet. */
+  const [session, setSession] = useState<'checking' | 'connected' | 'expired'>('checking');
   const [health, setHealth] = useState<Health | null>(null);
   const [view, setView] = useState<StatusView | null>(null);
   const [isProtected, setProtected] = useState(false);
@@ -51,6 +53,18 @@ export function App() {
     oracle.health().then(setHealth, () => setHealth(null));
   }, []);
 
+  useEffect(() => {
+    if (!wallet.savedAccount()) return;
+    wallet.restore().then(
+      (id) => {
+        if (!id) return setSession('expired');
+        setAccount(id);
+        setSession('connected');
+      },
+      () => setSession('expired'),
+    );
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!account) return;
     try {
@@ -69,19 +83,24 @@ export function App() {
     }
     setLog(loadLog(account));
     setProtected(localStorage.getItem(protectedKey(account)) === '1');
-    wallet.reconnect(account).catch(() => {
-      // Signing will prompt for the passkey anyway.
-    });
     void refresh();
     const t = setInterval(() => void refresh(), POLL_MS);
     return () => clearInterval(t);
   }, [account, refresh]);
 
+  /** Add to the activity log. Pass `forAccount` for a wallet that isn't the current one yet. */
   const add = useCallback(
-    (entry: Omit<Entry, 'id' | 'at'>) => {
+    (entry: Omit<Entry, 'id' | 'at'>, forAccount?: string) => {
+      const key = forAccount ?? account;
+      const item = { ...entry, id: crypto.randomUUID(), at: nowSecs() };
+      if (forAccount && forAccount !== account) {
+        const next = [item, ...loadLog(forAccount)].slice(0, 50);
+        localStorage.setItem(logKey(forAccount), JSON.stringify(next));
+        return;
+      }
       setLog((prev) => {
-        const next = [{ ...entry, id: crypto.randomUUID(), at: nowSecs() }, ...prev].slice(0, 50);
-        if (account) localStorage.setItem(logKey(account), JSON.stringify(next));
+        const next = [item, ...prev].slice(0, 50);
+        if (key) localStorage.setItem(logKey(key), JSON.stringify(next));
         return next;
       });
     },
@@ -97,6 +116,7 @@ export function App() {
       add({ tone: why.code ? 'blocked' : 'info', title: why.title, detail: why.detail });
     } finally {
       setBusy(null);
+      if (wallet.savedAccount()) setSession(wallet.isConnected() ? 'connected' : 'expired');
       void refresh();
     }
   }
@@ -108,9 +128,14 @@ export function App() {
   const createWallet = (e: FormEvent) => {
     e.preventDefault();
     void run('Creating your passkey wallet…', async () => {
-      const id = await wallet.createWallet(name.trim() || 'Ringfence user');
+      const created = await wallet.createWallet(name.trim() || 'Ringfence user');
+      const id = created.contractId;
+      add({ tone: 'ok', title: created.funded ? 'Passkey wallet created and funded' : 'Passkey wallet created', detail: short(id, 6) }, id);
+      if (!created.funded) {
+        add({ tone: 'info', title: "Testnet funding didn't go through", detail: `${created.fundError ?? ''} Use "add testnet XLM" to try again.`.trim() }, id);
+      }
       setAccount(id);
-      add({ tone: 'ok', title: 'Passkey wallet created and funded', detail: short(id, 6) });
+      setSession('connected');
     });
   };
 
@@ -196,9 +221,29 @@ export function App() {
     });
   };
 
+  const reconnect = () => {
+    void run('Reconnecting with your passkey…', async () => {
+      const id = await wallet.connect();
+      setAccount(id);
+      setSession('connected');
+      add({ tone: 'ok', title: 'Wallet reconnected', detail: short(id, 6) }, id);
+    });
+  };
+
+  const topUp = () => {
+    if (!account) return;
+    void run('Adding testnet XLM…', async () => {
+      const tx = await wallet.fund();
+      add({ tone: 'ok', title: 'Wallet funded with testnet XLM', txHash: tx });
+    });
+  };
+
   const startOver = () => {
-    wallet.forgetAccount();
+    wallet.forgetAccount().catch(() => {
+      // Nothing to disconnect.
+    });
     setAccount(null);
+    setSession('checking');
     setPending(null);
     setCode('');
   };
@@ -228,12 +273,25 @@ export function App() {
         <div className="steps">
           <Step n={1} title="Create a passkey wallet" done={Boolean(account)} active={!account}>
             {account ? (
-              <p className="muted">
-                Wallet <span className="mono">{short(account, 6)}</span>
-                <button type="button" className="link" onClick={startOver}>
-                  start over
-                </button>
-              </p>
+              <div className="stack">
+                <p className="muted">
+                  Wallet <span className="mono">{short(account, 6)}</span>
+                  {session === 'expired' ? (
+                    <button type="button" className="link" onClick={reconnect} disabled={Boolean(busy)}>
+                      reconnect
+                    </button>
+                  ) : null}
+                  <button type="button" className="link" onClick={topUp} disabled={Boolean(busy)}>
+                    add testnet XLM
+                  </button>
+                  <button type="button" className="link" onClick={startOver}>
+                    start over
+                  </button>
+                </p>
+                {session === 'expired' ? (
+                  <p className="hint">This browser's session for the wallet ended. Tap reconnect and use your passkey.</p>
+                ) : null}
+              </div>
             ) : (
               <form onSubmit={createWallet} className="row">
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (for the passkey)" />

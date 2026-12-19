@@ -46,6 +46,25 @@ describe('explainError', () => {
     assert.equal(explainError({ contractCode: 3904, message: 'x' }).code, 3904);
   });
 
+  it('explains a closed or timed-out passkey prompt', () => {
+    const webauthn = new Error(
+      'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.',
+    );
+    webauthn.name = 'NotAllowedError';
+    assert.equal(explainError(webauthn).title, 'Passkey prompt closed or timed out');
+  });
+
+  it('explains a lost wallet connection', () => {
+    const e = new Error('Wallet not connected');
+    e.name = 'WalletNotConnectedError';
+    assert.equal(explainError(e).title, 'Wallet not connected');
+    assert.match(explainError(new Error('[WALLET_NOT_CONNECTED] Wallet must be connected to sign a transaction')).detail, /reconnect/);
+  });
+
+  it('keeps contract codes ahead of everything else', () => {
+    assert.equal(explainError(new Error('Wallet not connected Error(Contract, #3907)')).code, 3907);
+  });
+
   it('falls back to the raw message', () => {
     const e = explainError(new Error('network down'));
     assert.equal(e.code, null);

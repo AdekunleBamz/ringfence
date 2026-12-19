@@ -148,6 +148,8 @@ Then open http://localhost:5173 (not 127.0.0.1: passkeys don't work on IP addres
 4. Send 5 XLM: it goes through. Send 50 XLM: the app runs a carrier check first, then it goes through.
 5. Click **Swap my SIM**, then send 5 XLM again. The contract refuses it with error #3907.
 
+**Passkeys on Linux.** Linux has no built-in passkey store, so use Chrome and save the passkey in Google Password Manager, on your phone (scan the QR code) or on a USB security key. For a quick test without any of those, open Chrome DevTools, go to More tools, then WebAuthn, enable the virtual authenticator environment, and add an authenticator with transport `internal`, resident keys and user verification. Keep DevTools open for the whole run, because that passkey disappears when it closes.
+
 Alarms can't be cleared; that is the point. To run the demo again, use **start over** to make a new wallet.
 
 ### Tests

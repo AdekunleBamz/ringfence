@@ -107,5 +107,26 @@ export function explainError(err: unknown): Explained {
   const code = match ? Number(match[1] ?? match[2]) : null;
   const known = code !== null ? ERRORS[code] : undefined;
   if (known) return { code, title: known[0], detail: known[1] };
+
+  const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
+  for (const [test, title, detail] of PLAIN) {
+    if (test.test(name) || test.test(raw)) return { code: null, title, detail };
+  }
   return { code, title: 'Something went wrong', detail: raw.slice(0, 240) };
 }
+
+/** Errors that come from the browser or the wallet kit rather than the contracts. */
+const PLAIN: Array<[RegExp, string, string]> = [
+  [
+    /NotAllowedError|timed out or was not allowed|not allowed by the user agent/i,
+    'Passkey prompt closed or timed out',
+    'Nothing was sent. Try again. On Linux, use Chrome and save the passkey in Google Password Manager, on your phone (QR code) or on a security key.',
+  ],
+  [
+    /WalletNotConnected|Wallet not connected|must be connected/i,
+    'Wallet not connected',
+    'Tap reconnect in step 1 and use your passkey, then try again.',
+  ],
+  [/Wallet deployment failed/i, 'Wallet deployment failed', 'The wallet was not created on testnet. Try again in a minute.'],
+  [/ORACLE_OFFLINE|reach the oracle/i, 'Oracle offline', 'Start it with npm run dev, then try again.'],
+];

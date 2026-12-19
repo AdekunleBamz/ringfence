@@ -2,22 +2,30 @@ import type { xdr } from '@stellar/stellar-sdk';
 import { IndexedDBStorage, SmartAccountKit } from 'smart-account-kit';
 import { config } from '../config.ts';
 
-/** Result shape of the kit's submission methods. */
+/** Result shape of the kit's submission methods (they return failures instead of throwing). */
 export type TxResult =
   | { success: true; hash: string; ledger?: number }
   | { success: false; hash?: string; error: { code?: string; message: string } };
 
 /**
- * The parts of Smart Account Kit this app relies on, in one place. If a kit
- * upgrade changes a signature, this is the only file to update.
+ * The parts of Smart Account Kit (0.11) this app relies on, in one place. If a
+ * kit upgrade changes a signature, this is the only file to update.
  */
 interface Kit {
+  /** True once a wallet is deployed and connected in this page. */
+  readonly isConnected: boolean;
+  readonly contractId: string | undefined;
   createWallet(
     appName: string,
     userName: string,
-    options?: { autoSubmit?: boolean; autoFund?: boolean },
-  ): Promise<{ contractId: string; credentialId: string }>;
-  connectWallet(options?: { contractId?: string; prompt?: boolean }): Promise<unknown>;
+    options?: { autoSubmit?: boolean; autoFund?: boolean; nativeTokenContract?: string },
+  ): Promise<{ contractId: string; credentialId: string; submitResult?: TxResult; fundResult?: TxResult }>;
+  /**
+   * No options: restore the saved session silently, or null.
+   * `{ prompt: true }`: fall back to asking for the passkey.
+   */
+  connectWallet(options?: { prompt?: boolean }): Promise<{ contractId: string; credentialId: string } | null>;
+  disconnect(): Promise<void>;
   policies: { add(contextRuleId: number, policy: string, installParams: xdr.ScVal): Promise<unknown> };
   signAndSubmitAdmin(tx: unknown): Promise<TxResult>;
   executeAndSubmit(target: string, targetFn: string, targetArgs: xdr.ScVal[]): Promise<TxResult>;
@@ -58,29 +66,72 @@ function unwrap(result: TxResult): string {
 
 export const savedAccount = () => localStorage.getItem(STORAGE_KEY);
 
-export function forgetAccount() {
-  localStorage.removeItem(STORAGE_KEY);
+/** Whether the kit currently holds a live connection in this page. */
+export const isConnected = () => getKit().isConnected;
+
+export type NewWallet = { contractId: string; funded: boolean; fundError?: string };
+
+/**
+ * New passkey wallet. Resolves only once the wallet is deployed, which is
+ * also when the kit connects to it. Funding is best-effort: if Friendbot
+ * fails, the wallet still exists and can be topped up with `fund()`.
+ */
+export async function createWallet(userName: string): Promise<NewWallet> {
+  const res = await getKit().createWallet('Ringfence', userName, {
+    autoSubmit: true,
+    autoFund: true,
+    nativeTokenContract: config.nativeToken,
+  });
+  if (!res.submitResult?.success) {
+    const why = res.submitResult && !res.submitResult.success ? res.submitResult.error.message : 'it was not submitted';
+    throw new TxFailed(`Wallet deployment failed: ${why}`, res.submitResult?.hash);
+  }
+  localStorage.setItem(STORAGE_KEY, res.contractId);
+  const fund = res.fundResult;
+  return {
+    contractId: res.contractId,
+    funded: Boolean(fund?.success),
+    fundError: fund && !fund.success ? fund.error.message : undefined,
+  };
 }
 
-/** New passkey wallet, deployed and funded with testnet XLM. */
-export async function createWallet(userName: string): Promise<string> {
-  const { contractId } = await getKit().createWallet('Ringfence', userName, { autoSubmit: true, autoFund: true });
-  localStorage.setItem(STORAGE_KEY, contractId);
-  return contractId;
+/** Page load: reconnect from the saved session without any passkey prompt. Null if there is none. */
+export async function restore(): Promise<string | null> {
+  const res = await getKit().connectWallet();
+  return res?.contractId ?? null;
 }
 
-export async function reconnect(contractId: string): Promise<void> {
-  await getKit().connectWallet({ contractId });
+/** Reconnect by asking for the passkey, e.g. after the saved session expired. */
+export async function connect(): Promise<string> {
+  const res = await getKit().connectWallet({ prompt: true });
+  if (!res) throw new Error('No Ringfence wallet found for that passkey');
+  localStorage.setItem(STORAGE_KEY, res.contractId);
+  return res.contractId;
 }
 
-/** Top up with testnet XLM from Friendbot, if creation didn't fund the wallet. */
-export async function fund(): Promise<string> {
-  return unwrap(await getKit().fundWallet(config.nativeToken));
-}
-
-/** Attach a policy to the wallet's first rule (the passkey rule). */
-export async function addPolicy(contextRuleId: number, policy: string, params: xdr.ScVal): Promise<string> {
+/** Make sure the kit is connected before signing: silently if possible, else with the passkey. */
+async function ensureConnected(): Promise<Kit> {
   const k = getKit();
+  if (!k.isConnected && !(await k.connectWallet())) {
+    await k.connectWallet({ prompt: true });
+  }
+  return k;
+}
+
+/** Forget this wallet in this browser (the passkey and the on-chain wallet are untouched). */
+export async function forgetAccount(): Promise<void> {
+  localStorage.removeItem(STORAGE_KEY);
+  await getKit().disconnect();
+}
+
+/** Top up with testnet XLM from Friendbot. */
+export async function fund(): Promise<string> {
+  return unwrap(await (await ensureConnected()).fundWallet(config.nativeToken));
+}
+
+/** Attach a policy to one of the wallet's rules (0 is the passkey rule). */
+export async function addPolicy(contextRuleId: number, policy: string, params: xdr.ScVal): Promise<string> {
+  const k = await ensureConnected();
   const tx = await k.policies.add(contextRuleId, policy, params);
   return unwrap(await k.signAndSubmitAdmin(tx));
 }
@@ -90,5 +141,5 @@ export async function addPolicy(contextRuleId: number, policy: string, params: x
  * Goes through the account's `execute`, which the Ringfence policy inspects.
  */
 export async function execute(target: string, fn: string, args: xdr.ScVal[]): Promise<string> {
-  return unwrap(await getKit().executeAndSubmit(target, fn, args));
+  return unwrap(await (await ensureConnected()).executeAndSubmit(target, fn, args));
 }
