@@ -10,3 +10,5 @@ oracle/data/
 
 *.log
 .DS_Store
+# Live demo settings written by scripts/live-env.mjs (hold a key)
+.live/

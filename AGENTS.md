@@ -16,6 +16,12 @@ No secrets are needed beyond what the deploy script generates. `.env` files are 
 
 To run the oracle alone without a chain: `cd oracle && DRY_RUN=1 npm start`.
 
+## Live demo hosting
+
+- Oracle on Render: `render.yaml` (New > Blueprint). One web service runs the oracle with the mock operator inside it. Render asks once for `ORACLE_SECRET` (the value in `oracle/.env`) and generates `PHONE_PEPPER` and `WEBHOOK_TOKEN`. Leave `PUBLIC_URL` unset so the mock operator's swap webhook goes over loopback.
+- Web app on Vercel: `vercel.json` installs the npm workspace at the repo root and serves `app/dist`. Its settings come from `npm run live:env -- <oracle https URL>`, which makes a separate testnet fee payer (`ringfence-live-fee-payer`) and writes `.live/vercel.env` (git-ignored).
+- The free Render plan sleeps when idle, and its disk is wiped on restart, so linked numbers in `data/links.json` can be lost. Alarms already on chain stay.
+
 ## How to test
 
 ```bash

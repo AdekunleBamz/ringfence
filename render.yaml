@@ -1,0 +1,27 @@
+# Render blueprint for the live demo's oracle. The mock CAMARA operator runs
+# inside the same process, so this one service is all the app needs.
+# Create it with New > Blueprint in the Render dashboard.
+services:
+  - type: web
+    name: ringfence-oracle
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev
+    startCommand: npm start --workspace oracle
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CARRIER_MODE
+        value: mock
+      - key: REGISTRY_ID
+        value: CD7SZFBFM4XVOGIDK6YLBDSBJ6U7JLYW7CQZOGU7JUZ4Q7S4IEGLPH46
+      # The oracle account's secret key, from oracle/.env. Render asks for it once.
+      - key: ORACLE_SECRET
+        sync: false
+      - key: PHONE_PEPPER
+        generateValue: true
+      - key: WEBHOOK_TOKEN
+        generateValue: true

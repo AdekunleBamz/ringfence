@@ -19,6 +19,7 @@
   "scripts": {
     "deploy:testnet": "bash scripts/deploy-testnet.sh",
     "setup:fee-payer": "bash scripts/setup-fee-payer.sh",
+    "live:env": "node scripts/live-env.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "npm run test:contracts && npm run test:oracle && npm run test:app",
     "test:contracts": "cargo test --manifest-path contracts/Cargo.toml",
