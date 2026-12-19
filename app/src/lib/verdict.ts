@@ -171,5 +171,9 @@ const PLAIN: Array<[RegExp, string, string]> = [
     'Tap reconnect in step 1 and use your passkey, then try again.',
   ],
   [/Wallet deployment failed/i, 'Wallet deployment failed', 'The wallet was not created on testnet. Try again in a minute.'],
-  [/ORACLE_OFFLINE|reach the oracle/i, 'Oracle offline', 'Start it with npm run dev, then try again.'],
+  [
+    /ORACLE_OFFLINE|reach the oracle/i,
+    'Oracle offline',
+    "The live demo's oracle sleeps when idle, so wait a minute and try again. Running it yourself? Start it with npm run dev.",
+  ],
 ];

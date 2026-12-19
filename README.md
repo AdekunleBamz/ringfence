@@ -8,6 +8,14 @@ I built this for Stellar Hacks: Full Orbit (December 2026). It only runs on test
 
 ---
 
+## Live demo
+
+**https://ringfence-eta.vercel.app**
+
+It runs on Stellar testnet with the mock operator, so you can play the attacker yourself. Make a wallet, link any number, turn Ringfence on, then press **Swap my SIM** and try to send money. You need a browser that can make passkeys: a phone works best, or Chrome on a computer.
+
+The oracle sits on a free Render server that sleeps when nobody is using it. If the badge at the top says "Waking the oracle…", give it a minute.
+
 ## Why I built it
 
 A SIM swap is when a thief gets your mobile operator to move your number onto a SIM card they hold. From that point every SMS code meant for you goes to them, and they use those codes to reset whatever trusts your number: your email, your exchange account, the cloud account that syncs your passkeys. Once they have those, a "seedless" wallet is theirs too.
@@ -129,7 +137,7 @@ A refused payment has no transaction to link, because it never reaches the ledge
 
 ## How to run
 
-You'll need Node.js 22.12 or later, Rust with the `wasm32v1-none` target (`rustup target add wasm32v1-none`), the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) v23 or later, and a browser that supports passkeys (Chrome, Safari or Edge).
+Just want to try it? Use the [live demo](#live-demo). To run your own copy, you'll need Node.js 22.12 or later, Rust with the `wasm32v1-none` target (`rustup target add wasm32v1-none`), the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) v23 or later, and a browser that supports passkeys (Chrome, Safari or Edge).
 
 ```bash
 git clone https://github.com/AdekunleBamz/ringfence && cd ringfence

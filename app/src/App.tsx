@@ -31,6 +31,8 @@ export function App() {
   /** Whether this page holds a live connection to the saved wallet. */
   const [session, setSession] = useState<'checking' | 'connected' | 'expired'>('checking');
   const [health, setHealth] = useState<Health | null>(null);
+  // 'checking' until the first answer; 'slow' while a sleeping server wakes up.
+  const [oracleState, setOracleState] = useState<'checking' | 'slow' | 'down' | 'up'>('checking');
   const [view, setView] = useState<StatusView | null>(null);
   const [isProtected, setProtected] = useState(false);
   const [log, setLog] = useState<Entry[]>([]);
@@ -49,8 +51,33 @@ export function App() {
     return () => clearInterval(t);
   }, []);
 
+  // The live demo's oracle sleeps when idle and can take a minute to answer, so keep
+  // asking until it does instead of calling it offline after the first try.
   useEffect(() => {
-    oracle.health().then(setHealth, () => setHealth(null));
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const slow = setTimeout(() => setOracleState((s) => (s === 'checking' ? 'slow' : s)), 4_000);
+    const check = () => {
+      oracle.health().then(
+        (h) => {
+          if (stopped) return;
+          setHealth(h);
+          setOracleState('up');
+        },
+        () => {
+          if (stopped) return;
+          setHealth(null);
+          setOracleState('down');
+          retry = setTimeout(check, 10_000);
+        },
+      );
+    };
+    check();
+    return () => {
+      stopped = true;
+      clearTimeout(slow);
+      clearTimeout(retry);
+    };
   }, []);
 
   useEffect(() => {
@@ -260,7 +287,13 @@ export function App() {
           </div>
         </div>
         <span className={`chip ${health ? 'chip--on' : 'chip--off'}`}>
-          {health ? `${isMock ? 'Mock operator' : 'Live CAMARA operator'} · testnet` : 'Oracle offline'}
+          {health
+            ? `${isMock ? 'Mock operator' : 'Live CAMARA operator'} · testnet`
+            : oracleState === 'checking'
+              ? 'Connecting…'
+              : oracleState === 'slow'
+                ? 'Waking the oracle…'
+                : 'Oracle offline'}
         </span>
       </header>
 

@@ -4,6 +4,8 @@ Ringfence is a Stellar smart-wallet policy that blocks large payments and accoun
 
 ## How to run
 
+Live demo (testnet): https://ringfence-eta.vercel.app. Its oracle is on Render's free plan and can take a minute to wake up.
+
 Prerequisites: Node.js >= 22.12, Rust with `wasm32v1-none`, Stellar CLI >= 23, a browser with passkeys.
 
 ```bash
