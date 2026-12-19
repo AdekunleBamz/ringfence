@@ -111,7 +111,7 @@ Mainly phone-first wallets and on/off-ramps in places where your phone number al
 | Carrier registry contract | Real, deployed on testnet |
 | Oracle (checks, tripwire, on-chain reports) | Real |
 | Passkey wallet | Real (Smart Account Kit 0.11, OpenZeppelin smart account v0.8) |
-| Transaction fees | Paid by a testnet-only account that the deploy script creates. Stellar's public testnet relayer only accepts requests from its own demo site, so I couldn't use it |
+| Transaction fees | Paid by the oracle through a small fee relay, from a testnet-only account on the server. The browser never holds a key. Stellar's public testnet relayer only accepts requests from its own demo site, so I run my own |
 | Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1 and Device Swap v1, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider |
 | SMS for link codes | Not built. In demo mode the code shows up in the app |
 | Phone recovery | The contract supports it (`Mode::Recovery`), but it isn't in the app yet |
@@ -142,7 +142,7 @@ Just want to try it? Use the [live demo](#live-demo). To run your own copy, you'
 ```bash
 git clone https://github.com/AdekunleBamz/ringfence && cd ringfence
 npm install
-npm run deploy:testnet   # builds and deploys both contracts, sets up a testnet fee payer, writes oracle/.env and app/.env
+npm run deploy:testnet   # builds and deploys both contracts, sets up the oracle's testnet fee payer, writes oracle/.env and app/.env
 npm run dev              # oracle on :8787 (mock operator on :8788), app on http://localhost:5173
 ```
 
@@ -185,6 +185,7 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 - Alarms only move forward. A later "no swap" report can't erase a swap the registry already recorded.
 - The policy does its own signer check. In OpenZeppelin smart accounts, once a rule has a policy, the policy decides which signers are needed ([stellar-contracts#975](https://github.com/OpenZeppelin/stellar-contracts/issues/975)). Ringfence never authorizes anything unless at least one signer from the rule has signed.
 - You can't sneak around it with `execute`. Calls made through the account's `execute` are judged by what they actually call, and allowances are counted per token per UTC day, so splitting a payment into smaller ones doesn't help.
+- Your passkey is the only key in the browser. Fees go through a small relay on the oracle, which only pays for deploying a Ringfence wallet and for calls the wallet itself signed, with a fee cap and a rate limit.
 - Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 

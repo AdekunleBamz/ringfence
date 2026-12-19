@@ -12,7 +12,15 @@ export class OracleError extends Error {
   }
 }
 
-export type Health = { ok: boolean; mode: 'mock' | 'camara'; carrier: string; oracle: string; registry: string };
+export type Health = {
+  ok: boolean;
+  mode: 'mock' | 'camara';
+  carrier: string;
+  oracle: string;
+  registry: string;
+  /** Account that pays the app's fees through POST /relay, or null when the oracle has none. */
+  feeRelay?: string | null;
+};
 export type Report = { txHash: string; signals: CarrierStatus };
 export type StatusView = { linked: boolean; phone: string | null; status: CarrierStatus | null; now: number };
 export type DemoSwap = {

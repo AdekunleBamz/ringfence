@@ -3,7 +3,7 @@ import { loadConfig } from './config.ts';
 import { startMockCamara } from './mock-camara.ts';
 import { OtpBook } from './otp.ts';
 import { MemoryRegistry, type Registry } from './registry.ts';
-import { createOracleServer } from './server.ts';
+import { createOracleServer, type FeeRelayLike } from './server.ts';
 import { LinkStore } from './store.ts';
 
 try {
@@ -20,6 +20,15 @@ if (cfg.dryRun) {
 } else {
   const { StellarRegistry } = await import('./stellar.ts');
   registry = new StellarRegistry(cfg.stellar);
+}
+
+let relay: FeeRelayLike | null = null;
+if (cfg.relay) {
+  const { FeeRelay } = await import('./relay.ts');
+  relay = new FeeRelay({ ...cfg.relay, rpcUrl: cfg.stellar.rpcUrl, networkPassphrase: cfg.stellar.networkPassphrase });
+  if (relay.address === registry.oracleAddress) {
+    console.warn('FEE_PAYER_SECRET should be a different account from ORACLE_SECRET, or their transactions can collide.');
+  }
 }
 
 let mockCamaraUrl: string | null = null;
@@ -46,6 +55,7 @@ const server = createOracleServer({
   mockCamaraUrl,
   webhookToken: cfg.webhookToken,
   corsOrigin: cfg.corsOrigin,
+  relay,
 });
 
 server.listen(cfg.port, () => {
@@ -53,4 +63,5 @@ server.listen(cfg.port, () => {
   console.log(`  carrier:  ${carrier.name}${mockCamaraUrl ? ` (${mockCamaraUrl})` : ''}`);
   console.log(`  registry: ${registry.contractId}${cfg.dryRun ? ' (dry run, nothing goes on chain)' : ''}`);
   console.log(`  oracle:   ${registry.oracleAddress}`);
+  console.log(`  fees:     ${relay ? `paid by ${relay.address} (POST /relay)` : 'no fee payer, run npm run setup:fee-payer'}`);
 });

@@ -160,6 +160,17 @@ export function explainRefusal(
 
 /** Errors that come from the browser or the wallet kit rather than the contracts. */
 const PLAIN: Array<[RegExp, string, string]> = [
+  // Fee relay answers come first: the kit wraps them, e.g. in "Wallet deployment failed: …".
+  [
+    /RELAY_OFF|no fee payer/i,
+    "Fees can't be paid yet",
+    'The oracle has no account to pay transaction fees. Run npm run setup:fee-payer, then restart npm run dev.',
+  ],
+  [
+    /RATE_LIMITED|Too many transactions/i,
+    'Too many transactions',
+    'The demo limits how fast each visitor can send. Wait a minute and try again.',
+  ],
   [
     /NotAllowedError|timed out or was not allowed|not allowed by the user agent/i,
     'Passkey prompt closed or timed out',

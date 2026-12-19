@@ -65,6 +65,15 @@ describe('explainError', () => {
     assert.equal(explainError(new Error('Wallet not connected Error(Contract, #3907)')).code, 3907);
   });
 
+  it("explains a relay with no fee payer, even inside the kit's deploy error", () => {
+    const e = explainError(new Error('Wallet deployment failed: This oracle has no fee payer yet. Run npm run setup:fee-payer, then restart it.'));
+    assert.equal(e.title, "Fees can't be paid yet");
+  });
+
+  it('explains the relay rate limit', () => {
+    assert.equal(explainError(new Error('[5002] Too many transactions for now. Wait a minute and try again.')).title, 'Too many transactions');
+  });
+
   it('falls back to the raw message', () => {
     const e = explainError(new Error('network down'));
     assert.equal(e.code, null);

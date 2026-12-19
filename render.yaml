@@ -21,6 +21,10 @@ services:
       # The oracle account's secret key, from oracle/.env. Render asks for it once.
       - key: ORACLE_SECRET
         sync: false
+      # Testnet account that pays the web app's fees through POST /relay.
+      # From .live/render.env (npm run live:env). Keep it separate from ORACLE_SECRET.
+      - key: FEE_PAYER_SECRET
+        sync: false
       - key: PHONE_PEPPER
         generateValue: true
       - key: WEBHOOK_TOKEN
