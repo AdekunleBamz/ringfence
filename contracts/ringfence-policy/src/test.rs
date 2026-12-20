@@ -104,13 +104,28 @@ fn report_sim_swap(s: &Setup, swapped_at: u64) {
     s.registry.report(&s.account, &swapped_at, &0, &0, &NOW);
 }
 
-fn enforce(s: &Setup, context: &Context) -> Result<(), ()> {
-    match s.policy.try_enforce(context, &s.signers, &s.rule, &s.account) {
+/// Runs the policy as the account would. A refusal comes back as the error the
+/// policy panicked with, so each test pins down which rule fired.
+fn enforce(s: &Setup, context: &Context) -> Result<(), soroban_sdk::Error> {
+    enforce_signed_by(s, context, &s.signers)
+}
+
+fn enforce_signed_by(s: &Setup, context: &Context, signers: &Vec<Signer>) -> Result<(), soroban_sdk::Error> {
+    match s.policy.try_enforce(context, signers, &s.rule, &s.account) {
         Ok(_) => Ok(()),
-        Err(_) => Err(()),
+        Err(Ok(err)) => Err(err),
+        Err(Err(_)) => panic!("enforce could not be invoked"),
     }
 }
 
+/// The error a `try_` call returns when the policy panics with `err`.
+fn host_error(err: RingfenceError) -> soroban_sdk::Error {
+    err.into()
+}
+
+fn refused(err: RingfenceError) -> Result<(), soroban_sdk::Error> {
+    Err(host_error(err))
+}
 
 #[test]
 fn small_payment_passes_without_a_carrier_check_and_is_counted() {
@@ -122,7 +137,7 @@ fn small_payment_passes_without_a_carrier_check_and_is_counted() {
 #[test]
 fn large_payment_needs_a_carrier_check() {
     let s = setup(Mode::Guard);
-    assert_eq!(enforce(&s, &transfer(&s, 50 * XLM)), Err(()));
+    assert_eq!(enforce(&s, &transfer(&s, 50 * XLM)), refused(RingfenceError::NoCarrierStatus));
     link_phone(&s);
     report_clean(&s);
     assert_eq!(enforce(&s, &transfer(&s, 50 * XLM)), Ok(()));
@@ -134,7 +149,7 @@ fn stale_check_blocks_large_payment() {
     link_phone(&s);
     report_clean(&s);
     s.env.ledger().set_timestamp(NOW + 3_600);
-    assert_eq!(enforce(&s, &transfer(&s, 50 * XLM)), Err(()));
+    assert_eq!(enforce(&s, &transfer(&s, 50 * XLM)), refused(RingfenceError::StaleCarrierStatus));
 }
 
 #[test]
@@ -142,7 +157,7 @@ fn reported_sim_swap_locks_even_small_payments() {
     let s = setup(Mode::Guard);
     link_phone(&s);
     report_sim_swap(&s, NOW - 120);
-    assert_eq!(enforce(&s, &transfer(&s, XLM)), Err(()));
+    assert_eq!(enforce(&s, &transfer(&s, XLM)), refused(RingfenceError::RecentSimSwap));
     s.env.ledger().set_timestamp(NOW - 120 + 72 * HOUR);
     assert_eq!(enforce(&s, &transfer(&s, XLM)), Ok(()));
 }
@@ -151,7 +166,7 @@ fn reported_sim_swap_locks_even_small_payments() {
 fn payments_add_up_across_the_day_and_reset_at_midnight() {
     let s = setup(Mode::Guard);
     assert_eq!(enforce(&s, &transfer(&s, 15 * XLM)), Ok(()));
-    assert_eq!(enforce(&s, &transfer(&s, 6 * XLM)), Err(()));
+    assert_eq!(enforce(&s, &transfer(&s, 6 * XLM)), refused(RingfenceError::NoCarrierStatus));
     s.env.ledger().set_timestamp((NOW / 86_400 + 1) * 86_400);
     assert_eq!(enforce(&s, &transfer(&s, 6 * XLM)), Ok(()));
 }
@@ -160,8 +175,7 @@ fn payments_add_up_across_the_day_and_reset_at_midnight() {
 fn rule_with_no_signature_is_refused() {
     let s = setup(Mode::Guard);
     let none: Vec<Signer> = Vec::new(&s.env);
-    let res = s.policy.try_enforce(&transfer(&s, XLM), &none, &s.rule, &s.account);
-    assert!(res.is_err(), "expected error for rule with no signature");
+    assert_eq!(enforce_signed_by(&s, &transfer(&s, XLM), &none), refused(RingfenceError::NoSigner));
 }
 
 #[test]
@@ -170,7 +184,7 @@ fn payment_through_execute_is_metered_like_a_direct_one() {
     let to = Address::generate(&s.env);
     let inner: Vec<Val> = vec![&s.env, s.account.into_val(&s.env), to.into_val(&s.env), (50 * XLM).into_val(&s.env)];
     let ctx = execute(&s, &s.token, "transfer", inner);
-    assert_eq!(enforce(&s, &ctx), Err(()));
+    assert_eq!(enforce(&s, &ctx), refused(RingfenceError::NoCarrierStatus));
 }
 
 #[test]
@@ -178,8 +192,8 @@ fn signer_changes_and_policy_removal_need_a_clear_carrier() {
     let s = setup(Mode::Guard);
     let add = self_call(&s, "add_signer", Vec::new(&s.env));
     let remove_policy = self_call(&s, "remove_policy", Vec::new(&s.env));
-    assert_eq!(enforce(&s, &add), Err(()));
-    assert_eq!(enforce(&s, &remove_policy), Err(()));
+    assert_eq!(enforce(&s, &add), refused(RingfenceError::NoCarrierStatus));
+    assert_eq!(enforce(&s, &remove_policy), refused(RingfenceError::NoCarrierStatus));
     link_phone(&s);
     report_clean(&s);
     assert_eq!(enforce(&s, &add), Ok(()));
@@ -199,18 +213,18 @@ fn relinking_to_a_new_number_is_blocked_while_the_old_one_is_alarmed() {
 
     link_phone(&s);
     report_sim_swap(&s, NOW - 60);
-    assert_eq!(enforce(&s, &relink), Err(()));
+    assert_eq!(enforce(&s, &relink), refused(RingfenceError::RecentSimSwap));
 }
 
 #[test]
 fn recovery_rule_only_rotates_signers_when_clear() {
     let s = setup(Mode::Recovery);
     let add = self_call(&s, "add_signer", Vec::new(&s.env));
-    assert_eq!(enforce(&s, &transfer(&s, XLM)), Err(()));
-    assert_eq!(enforce(&s, &add), Err(()));
+    assert_eq!(enforce(&s, &transfer(&s, XLM)), refused(RingfenceError::NotAllowedInRecovery));
+    assert_eq!(enforce(&s, &add), refused(RingfenceError::NoCarrierStatus));
     link_phone(&s);
     report_sim_swap(&s, NOW - HOUR);
-    assert_eq!(enforce(&s, &add), Err(()));
+    assert_eq!(enforce(&s, &add), refused(RingfenceError::RecentSimSwap));
 }
 
 #[test]
@@ -218,18 +232,18 @@ fn install_validates_and_refuses_twice() {
     let s = setup(Mode::Guard);
     let registry = s.registry.address.clone();
     let res = s.policy.try_install(&params(&registry, Mode::Guard), &s.rule, &s.account);
-    assert!(res.is_err(), "expected error for already installed policy");
+    assert_eq!(res, Err(Ok(host_error(RingfenceError::AlreadyInstalled))));
 
     let other_rule = ContextRule { id: 1, ..s.rule.clone() };
     let bad = RingfenceParams { sim_cooldown_secs: 0, ..params(&registry, Mode::Guard) };
     let res = s.policy.try_install(&bad, &other_rule, &s.account);
-    assert!(res.is_err(), "expected error for invalid params");
+    assert_eq!(res, Err(Ok(host_error(RingfenceError::InvalidParams))));
 }
 
 #[test]
 fn uninstalled_rule_is_refused() {
     let s = setup(Mode::Guard);
     s.policy.uninstall(&s.rule, &s.account);
-    assert_eq!(enforce(&s, &transfer(&s, XLM)), Err(()));
+    assert_eq!(enforce(&s, &transfer(&s, XLM)), refused(RingfenceError::NotInstalled));
     assert_eq!(s.policy.params(&s.account, &0), None);
 }
