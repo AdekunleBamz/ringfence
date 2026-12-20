@@ -370,15 +370,23 @@ export function App() {
                 <button disabled={Boolean(busy) || code.length !== 6}>Confirm and link</button>
               </form>
             ) : (
-              <form onSubmit={sendCode} className="row">
-                <input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+234 803 123 4567"
-                  inputMode="tel"
-                  autoComplete="tel"
-                />
-                <button disabled={Boolean(busy) || phone.trim().length < 8}>Send code</button>
+              <form onSubmit={sendCode} className="stack">
+                <div className="row">
+                  <input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+234 803 123 4567"
+                    inputMode="tel"
+                    autoComplete="tel"
+                  />
+                  <button disabled={Boolean(busy) || phone.trim().length < 8}>Send code</button>
+                </div>
+                {view?.status ? (
+                  <p className="hint">
+                    This wallet already has a number on chain, but the oracle has lost track of it (it may have
+                    restarted). Enter the same number again to reconnect it. No new transaction needed.
+                  </p>
+                ) : null}
               </form>
             )}
           </Step>

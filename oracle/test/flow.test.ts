@@ -5,6 +5,7 @@ import { after, before, describe, it } from 'node:test';
 import { CamaraCarrier } from '../src/carrier.ts';
 import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
 import { OtpBook } from '../src/otp.ts';
+import { phoneHash } from '../src/phone.ts';
 import { MemoryRegistry } from '../src/registry.ts';
 import { createOracleServer } from '../src/server.ts';
 import { LinkStore } from '../src/store.ts';
@@ -12,6 +13,7 @@ import { LinkStore } from '../src/store.ts';
 const PEPPER = 'test-pepper-0123456789';
 const ACCOUNT = `C${'A'.repeat(55)}`;
 const OTHER = `C${'B'.repeat(55)}`;
+const RESTORED = `C${'D'.repeat(55)}`;
 const PHONE = '+2348031234567';
 const TOKEN = 'webhook-secret';
 
@@ -115,6 +117,19 @@ describe('oracle flow', () => {
     // The code is spent once the link is done.
     const reused = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code });
     assert.equal(reused.status, 400);
+  });
+
+  it('reconnects a number that is already linked on chain, with no new link', async () => {
+    // What an oracle restart looks like: the chain still has the link, the oracle's store doesn't.
+    const phone = '+99955501234';
+    registry.link(RESTORED, phoneHash(phone, PEPPER));
+    const start = await call('POST', '/link/start', { account: RESTORED, phoneNumber: phone });
+    const res = await call('POST', '/link/verify', { account: RESTORED, phoneNumber: phone, code: start.json.devCode });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.linked, true);
+    assert.match(res.json.txHash, /^dryrun-/);
+    const status = await call('GET', `/status?account=${RESTORED}`);
+    assert.equal(status.json.linked, true);
   });
 
   it('rejects a wrong code', async () => {
