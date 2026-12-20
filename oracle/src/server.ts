@@ -4,6 +4,7 @@ import { CarrierError } from './carrier.ts';
 import { parseSwapEvent } from './cloudevents.ts';
 import type { OtpBook } from './otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
+import { RateLimiter } from './rate-limit.ts';
 import type { Registry } from './registry.ts';
 import { RelayError } from './relay-rules.ts';
 import { signalsFromEvent, type CarrierSignals } from './signals.ts';
@@ -24,9 +25,31 @@ export type OracleDeps = {
   corsOrigin?: string;
   /** Pays the web app's transaction fees (POST /relay). Absent when no fee payer is set up. */
   relay?: FeeRelayLike | null;
+  /** How often callers may use the routes that cost the oracle money. Defaults to `defaultLimits()`. */
+  limits?: OracleLimits;
   now?: () => number;
   log?: (line: string) => void;
 };
+
+/**
+ * Fresh checks cost an operator API call plus an on-chain write the oracle pays
+ * for, and link codes and demo swaps lead to the same. These caps keep a busy
+ * or hostile visitor from running up that bill.
+ */
+export type OracleLimits = {
+  /** Fresh checks, per account. */
+  checks: RateLimiter;
+  /** Link codes, link confirmations and demo swaps, per client address. */
+  visitors: RateLimiter;
+};
+
+/** Per minute: 5 checks per account (60 in all), 10 link or demo calls per visitor (200 in all). */
+export function defaultLimits(): OracleLimits {
+  return {
+    checks: new RateLimiter(5, 60, 60_000),
+    visitors: new RateLimiter(10, 200, 60_000),
+  };
+}
 
 export type FeeRelayLike = {
   readonly address: string;
@@ -53,6 +76,13 @@ type Handler = (req: IncomingMessage, url: URL) => Promise<unknown>;
 export function createOracleServer(deps: OracleDeps): Server {
   const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
   const log = deps.log ?? ((line: string) => console.log(line));
+  const limits = deps.limits ?? defaultLimits();
+
+  function throttle(limiter: RateLimiter, key: string) {
+    if (!limiter.take(key)) {
+      throw new HttpError(429, 'SLOW_DOWN', 'Too many requests to the oracle. Wait a minute and try again.');
+    }
+  }
 
   /** Ask the carrier, then write the answer on chain. */
   async function checkAndReport(link: Link): Promise<{ txHash: string; signals: CarrierSignals }> {
@@ -126,6 +156,7 @@ export function createOracleServer(deps: OracleDeps): Server {
 
     /** Step 1 of linking: issue a one-time code for the number. */
     'POST /link/start': async (req) => {
+      throttle(limits.visitors, clientAddress(req));
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
@@ -145,6 +176,7 @@ export function createOracleServer(deps: OracleDeps): Server {
      * store, say) reconnects without a new transaction.
      */
     'POST /link/verify': async (req) => {
+      throttle(limits.visitors, clientAddress(req));
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
@@ -165,7 +197,9 @@ export function createOracleServer(deps: OracleDeps): Server {
     /** A fresh carrier check, written on chain. Apps call this before big actions. */
     'POST /check': async (req) => {
       const body = await readJson(req);
-      return checkAndReport(linked(accountFrom(body)));
+      const link = linked(accountFrom(body));
+      throttle(limits.checks, link.account);
+      return checkAndReport(link);
     },
 
     'GET /status': async (_req, url) => {
@@ -213,6 +247,7 @@ export function createOracleServer(deps: OracleDeps): Server {
       if (deps.mode !== 'mock' || !deps.mockCamaraUrl) {
         throw new HttpError(404, 'NOT_FOUND', 'Demo routes only exist in mock mode');
       }
+      throttle(limits.visitors, clientAddress(req));
       const body = await readJson(req);
       const link = linked(accountFrom(body));
       const kind = body.kind === 'device' ? 'device' : 'sim';

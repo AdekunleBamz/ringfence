@@ -54,6 +54,12 @@ describe('explainError', () => {
     assert.equal(explainError(webauthn).title, 'Passkey prompt closed or timed out');
   });
 
+  it("explains the oracle's rate limit", () => {
+    const e = explainError(new Error('Too many requests to the oracle. Wait a minute and try again.'));
+    assert.equal(e.title, 'Too many requests');
+    assert.match(e.detail, /Wait a minute/);
+  });
+
   it('explains a lost wallet connection', () => {
     const e = new Error('Wallet not connected');
     e.name = 'WalletNotConnectedError';

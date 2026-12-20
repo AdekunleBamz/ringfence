@@ -6,6 +6,7 @@ import { CamaraCarrier } from '../src/carrier.ts';
 import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
 import { OtpBook } from '../src/otp.ts';
 import { phoneHash } from '../src/phone.ts';
+import { RateLimiter } from '../src/rate-limit.ts';
 import { MemoryRegistry } from '../src/registry.ts';
 import { createOracleServer } from '../src/server.ts';
 import { LinkStore } from '../src/store.ts';
@@ -46,6 +47,8 @@ before(async () => {
     mode: 'mock',
     mockCamaraUrl: mock.url,
     webhookToken: TOKEN,
+    // Room for every call in this file; the limits get their own test below.
+    limits: { checks: new RateLimiter(100, 1_000, 60_000), visitors: new RateLimiter(100, 1_000, 60_000) },
     log: () => {},
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -181,5 +184,49 @@ describe('oracle flow', () => {
     assert.equal(pre.headers.get('access-control-allow-origin'), '*');
     const missing = await call('GET', '/nope');
     assert.equal(missing.status, 404);
+  });
+});
+
+describe('oracle rate limits', () => {
+  it('slows down a visitor asking for too many codes and an account asking for too many checks', async () => {
+    const registry = new MemoryRegistry();
+    const store = new LinkStore(null);
+    registry.link(ACCOUNT, 'ab'.repeat(32));
+    store.set({ account: ACCOUNT, phone: PHONE, phoneHash: 'ab'.repeat(32), verifiedAt: 0 });
+    const strict = createOracleServer({
+      registry,
+      carrier: {
+        name: 'clean-line',
+        signals: async () => {
+          const checkedAt = Math.floor(Date.now() / 1000);
+          return { simSwapAt: 0, simWindowSecs: 120 * 86_400, deviceSwapAt: 0, checkedAt };
+        },
+      },
+      store,
+      otp: new OtpBook(),
+      pepper: PEPPER,
+      mode: 'mock',
+      limits: { checks: new RateLimiter(1, 10, 60_000), visitors: new RateLimiter(2, 10, 60_000) },
+      log: () => {},
+    });
+    await new Promise<void>((resolve) => strict.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(strict.address() as AddressInfo).port}`;
+    const post = async (path: string, body: unknown) => {
+      const res = await fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(body) });
+      return { status: res.status, json: (await res.json()) as Record<string, any> };
+    };
+    try {
+      const codes = [];
+      for (let i = 0; i < 3; i++) codes.push(await post('/link/start', { account: OTHER, phoneNumber: PHONE }));
+      assert.deepEqual(codes.map((r) => r.status), [200, 200, 429]);
+      assert.equal(codes[2].json.error.code, 'SLOW_DOWN');
+
+      assert.equal((await post('/check', { account: ACCOUNT })).status, 200);
+      const again = await post('/check', { account: ACCOUNT });
+      assert.equal(again.status, 429);
+      assert.equal(again.json.error.code, 'SLOW_DOWN');
+    } finally {
+      await new Promise<void>((resolve) => strict.close(() => resolve()));
+    }
   });
 });

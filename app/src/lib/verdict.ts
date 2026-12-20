@@ -172,6 +172,11 @@ const PLAIN: Array<[RegExp, string, string]> = [
     'The demo limits how fast each visitor can send. Wait a minute and try again.',
   ],
   [
+    /SLOW_DOWN|Too many requests to the oracle/i,
+    'Too many requests',
+    'The oracle limits how often each visitor can ask for codes, checks and demo swaps. Wait a minute and try again.',
+  ],
+  [
     /NotAllowedError|timed out or was not allowed|not allowed by the user agent/i,
     'Passkey prompt closed or timed out',
     'Nothing was sent. Try again. On Linux, use Chrome and save the passkey in Google Password Manager, on your phone (QR code) or on a security key.',
