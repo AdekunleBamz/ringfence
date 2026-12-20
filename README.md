@@ -137,7 +137,7 @@ A refused payment has no transaction to link, because it never reaches the ledge
 
 ## How to run
 
-Just want to try it? Use the [live demo](#live-demo). To run your own copy, you'll need Node.js 22.12 or later, Rust with the `wasm32v1-none` target (`rustup target add wasm32v1-none`), the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) v23 or later, and a browser that supports passkeys (Chrome, Safari or Edge).
+Just want to try it? Use the [live demo](#live-demo). To run your own copy, you'll need Node.js 22.12 or later, Rust with the `wasm32v1-none` target (`rustup target add wasm32v1-none`), the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) v25.2.0 or later (older versions can't build soroban-sdk 28 contracts), and a browser that supports passkeys (Chrome, Safari or Edge).
 
 ```bash
 git clone https://github.com/AdekunleBamz/ringfence && cd ringfence

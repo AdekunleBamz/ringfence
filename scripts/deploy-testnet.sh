@@ -16,6 +16,20 @@ need stellar
 need cargo
 need node
 
+# soroban-sdk 28 contracts only build with Stellar CLI 25.2.0 or later.
+at_least() {
+  awk -v have="$1" -v need="$2" 'BEGIN {
+    split(have, h, "."); split(need, n, ".")
+    for (i = 1; i <= 3; i++) { if (h[i] + 0 > n[i] + 0) exit 0; if (h[i] + 0 < n[i] + 0) exit 1 }
+    exit 0
+  }'
+}
+CLI_VERSION=$(stellar --version | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+if ! at_least "${CLI_VERSION:-0.0.0}" 25.2.0; then
+  echo "Stellar CLI ${CLI_VERSION:-version unknown}: Ringfence needs 25.2.0 or later. https://developers.stellar.org/docs/tools/cli" >&2
+  exit 1
+fi
+
 echo "-> Keys (funded by Friendbot)"
 for key in "$ADMIN_KEY" "$ORACLE_KEY"; do
   if ! stellar keys address "$key" >/dev/null 2>&1; then
