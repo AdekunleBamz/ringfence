@@ -172,6 +172,11 @@ const PLAIN: Array<[RegExp, string, string]> = [
     'The demo limits how fast each visitor can send. Wait a minute and try again.',
   ],
   [
+    /BAD_CODE|code is wrong or expired/i,
+    'Wrong or expired code',
+    'Check the six digits and try again. Codes last 10 minutes; use "start again" for a new one.',
+  ],
+  [
     /SLOW_DOWN|Too many requests to the oracle/i,
     'Too many requests',
     'The oracle limits how often each visitor can ask for codes, checks and demo swaps. Wait a minute and try again.',

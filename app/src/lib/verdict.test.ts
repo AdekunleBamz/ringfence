@@ -54,6 +54,10 @@ describe('explainError', () => {
     assert.equal(explainError(webauthn).title, 'Passkey prompt closed or timed out');
   });
 
+  it('explains a wrong link code', () => {
+    assert.equal(explainError(new Error('That code is wrong or expired')).title, 'Wrong or expired code');
+  });
+
   it("explains the oracle's rate limit", () => {
     const e = explainError(new Error('Too many requests to the oracle. Wait a minute and try again.'));
     assert.equal(e.title, 'Too many requests');

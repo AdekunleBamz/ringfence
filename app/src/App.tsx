@@ -176,6 +176,11 @@ export function App() {
     });
   };
 
+  const startLinkAgain = () => {
+    setPending(null);
+    setCode('');
+  };
+
   const confirmLink = (e: FormEvent) => {
     e.preventDefault();
     if (!account || !pending) return;
@@ -368,6 +373,12 @@ export function App() {
                 </label>
                 {pending.devCode ? <p className="hint">Demo mode: the code is filled in here instead of sent by SMS.</p> : null}
                 <button disabled={Boolean(busy) || code.length !== 6}>Confirm and link</button>
+                <p className="muted">
+                  Wrong number, or the code ran out?
+                  <button type="button" className="link" onClick={startLinkAgain} disabled={Boolean(busy)}>
+                    start again
+                  </button>
+                </p>
               </form>
             ) : (
               <form onSubmit={sendCode} className="stack">
