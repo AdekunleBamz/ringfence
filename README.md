@@ -115,6 +115,7 @@ The operator side already exists in those markets. Cell C, MTN and Telkom in Sou
 | Carrier registry contract | Real, deployed on testnet |
 | Oracle (checks, tripwire, on-chain reports) | Real |
 | Passkey wallet | Real (Smart Account Kit 0.11, OpenZeppelin smart account v0.8) |
+| Other tokens (USDC and so on) | The policy meters any SEP-41 token, each with its own daily allowance in that token's units, so 20 means 20 XLM or 20 USDC. The app only sends XLM |
 | Transaction fees | Paid by the oracle through a small fee relay, from a testnet-only account on the server. The browser never holds a key. Stellar's public testnet relayer only accepts requests from its own demo site, so I run my own |
 | Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1 and Device Swap v1, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider |
 | SMS for link codes | Not built. In demo mode the code shows up in the app |
@@ -185,6 +186,7 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 ## Security model
 
 - The oracle can't move money because it isn't a signer. The worst a compromised oracle can do is raise a false alarm (the wallet locks) or hide a real one (the wallet acts like Ringfence isn't there).
+- There's one oracle, so it's also a single point of failure. While it's down, large actions wait because the policy fails closed, but small payments inside the allowance still go through.
 - It fails closed. No status, an old status, or an operator that won't vouch for enough SIM history all block large actions.
 - Alarms only move forward. A later "no swap" report can't erase a swap the registry already recorded.
 - The policy does its own signer check. In OpenZeppelin smart accounts, once a rule has a policy, the policy decides which signers are needed ([stellar-contracts#975](https://github.com/OpenZeppelin/stellar-contracts/issues/975)). Ringfence never authorizes anything unless at least one signer from the rule has signed.
@@ -195,6 +197,13 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 
 One thing to know: with the policy installed, re-link a phone through the account's `execute` (the app already does this). A direct `registry.link` call would put the registry on the call stack while the policy reads it, and Soroban refuses that kind of re-entry.
+
+## What it costs to run
+
+- Payments inside the daily allowance cost nothing extra. The policy reads the registry and that's all.
+- A fresh carrier check is one operator API call plus one `report` transaction that the oracle pays for. The transaction is cheap: the [SIM swap alarm](https://stellar.expert/explorer/testnet/tx/c3058c8626844db5bc49b029ca05a2e3eb6a8624347842bbd1f2340c0228be93) above cost 4,684 stroops (under 0.0005 XLM) on testnet.
+- A swap notification costs one `report` per wallet linked to that number.
+- The operator call is the real cost. Operators charge for SIM Swap lookups, prices depend on the operator and the country, and MTN Nigeria wants banks to pay telcos for these checks ([Techpoint Africa](https://techpoint.africa/insight/sim-swap-fraud-mtn-wants-payments/)). That's why checks only run before large actions and the oracle caps them at 5 per account a minute. In a real product the wallet provider would pay per check, the way banks do.
 
 ## Error codes
 
@@ -231,8 +240,9 @@ scripts/              deploy, env and dev helpers
 
 ## What I'd do next
 
-- Phone recovery in the app (the contract side is done)
 - More than one independent oracle, where any of them can raise an alarm
+- Phone recovery in the app (the contract side is done)
+- One daily allowance across all tokens, priced with an on-chain price feed
 - CAMARA Number Verification instead of one-time codes
 - Time-locked large payments the owner can cancel, as an option instead of a hard block
 - A mainnet pilot with an operator or an aggregator
