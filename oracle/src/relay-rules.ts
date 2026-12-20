@@ -215,43 +215,6 @@ async function checkWalletCall(invoke: InvokeView, auth: AuthEntryView[], deps: 
   if (!(await deps.isWallet(wallet))) throw refused('Not a smart account this relay pays for');
 }
 
-/**
- * Per-address and overall limits over a sliding window, like the kit's proxy
- * (10 a minute per address, 100 a minute overall).
- */
-export class RateLimiter {
-  readonly #perAddress: number;
-  readonly #overall: number;
-  readonly #windowMs: number;
-  readonly #now: () => number;
-  #byAddress = new Map<string, number[]>();
-  #all: number[] = [];
-
-  constructor(perAddress: number, overall: number, windowMs: number, now: () => number = Date.now) {
-    this.#perAddress = perAddress;
-    this.#overall = overall;
-    this.#windowMs = windowMs;
-    this.#now = now;
-  }
-
-  /** Counts one request. False when the address or the relay as a whole is over its limit. */
-  take(address: string): boolean {
-    const now = this.#now();
-    const cutoff = now - this.#windowMs;
-    this.#all = this.#all.filter((t) => t > cutoff);
-    const mine = (this.#byAddress.get(address) ?? []).filter((t) => t > cutoff);
-    if (this.#byAddress.size > 10_000) this.#byAddress.clear();
-    if (mine.length >= this.#perAddress || this.#all.length >= this.#overall) {
-      this.#byAddress.set(address, mine);
-      return false;
-    }
-    mine.push(now);
-    this.#all.push(now);
-    this.#byAddress.set(address, mine);
-    return true;
-  }
-}
-
 function contractId(address: ScAddressView, deps: RuleDeps): string {
   if (address.type !== 'scAddressTypeContract') throw refused('Expected a contract address');
   return deps.addressOf(address);

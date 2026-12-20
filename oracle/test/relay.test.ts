@@ -5,9 +5,9 @@ import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { CamaraCarrier } from '../src/carrier.ts';
 import { OtpBook } from '../src/otp.ts';
+import { RateLimiter } from '../src/rate-limit.ts';
 import { MemoryRegistry } from '../src/registry.ts';
 import {
-  RateLimiter,
   RelayError,
   checkSubmission,
   parseSubmission,

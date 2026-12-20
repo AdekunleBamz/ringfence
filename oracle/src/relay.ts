@@ -1,6 +1,6 @@
 import { Address, BASE_FEE, Contract, Keypair, Operation, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
+import { RateLimiter } from './rate-limit.ts';
 import {
-  RateLimiter,
   RelayError,
   checkSubmission,
   parseSubmission,
