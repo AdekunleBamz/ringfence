@@ -12,7 +12,7 @@ I built this for Stellar Hacks: Full Orbit (December 2026). It only runs on test
 
 **https://ringfence-eta.vercel.app**
 
-It runs on Stellar testnet with the mock operator, so you can play the attacker yourself. Make a wallet, link any number, turn Ringfence on, then press **Swap my SIM** and try to send money. You need a browser that can make passkeys: a phone works best, or Chrome on a computer.
+It runs on Stellar testnet with the mock operator, so you can play the attacker yourself. Make a wallet, link the made-up number the app gives you, turn Ringfence on, then press **Swap my SIM** and try to send money. You need a browser that can make passkeys: a phone works best, or Chrome on a computer.
 
 The oracle sits on a free Render server that sleeps when nobody is using it. If the badge at the top says "Waking the oracle…", give it a minute. The server also forgets linked numbers when it restarts. If the app asks you to link your phone again, enter the same number and it reconnects without a new transaction.
 
@@ -149,7 +149,7 @@ npm run dev              # oracle on :8787 (mock operator on :8788), app on http
 Then open http://localhost:5173. Use localhost, not 127.0.0.1, because passkeys don't work on IP addresses.
 
 1. Create a wallet. Your browser asks for a passkey, and the wallet gets funded with testnet XLM.
-2. Link any number in international format, for example `+2348031234567`. In demo mode the code fills itself in.
+2. Link a phone number. In demo mode the app gives each wallet a made-up `+999` number, so your swaps can't lock anyone else's wallet, and the code fills itself in.
 3. Turn on Ringfence.
 4. Send 5 XLM and it goes through. Send 50 XLM and the app runs a carrier check first, then sends it.
 5. Click **Swap my SIM**, then send 5 XLM again. The contract refuses it, and the activity log tells you why (error #3907).

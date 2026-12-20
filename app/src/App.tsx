@@ -3,6 +3,7 @@ import { StatusCard } from './components/StatusCard.tsx';
 import { Step } from './components/Step.tsx';
 import { Timeline, type Entry } from './components/Timeline.tsx';
 import { config, missingConfig, usesOracleRelay } from './config.ts';
+import { randomTestNumber, saveTestNumber, savedTestNumber } from './lib/demo.ts';
 import { nowSecs, short } from './lib/format.ts';
 import { oracle, type Health, type StatusView } from './lib/oracle.ts';
 import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
@@ -152,6 +153,14 @@ export function App() {
   const linked = Boolean(view?.linked);
   const isMock = health?.mode === 'mock';
 
+  // Demo mode: each wallet gets a made-up number of its own, so one tester's SIM
+  // swap can't lock anyone else's wallet. A wallet that already linked one gets
+  // the same number back, ready to reconnect if the oracle forgot it.
+  useEffect(() => {
+    if (!account || !isMock) return;
+    setPhone((current) => current || savedTestNumber(account) || randomTestNumber());
+  }, [account, isMock]);
+
   const createWallet = (e: FormEvent) => {
     e.preventDefault();
     void run('Creating your passkey wallet…', async () => {
@@ -207,6 +216,7 @@ export function App() {
         }
       }
       add({ tone: 'ok', title: 'Carrier check recorded', detail: describe(res.signals), txHash: res.txHash });
+      if (isMock) saveTestNumber(account, phone);
       setPending(null);
     });
   };
@@ -297,6 +307,7 @@ export function App() {
     setSession('checking');
     setPending(null);
     setCode('');
+    setPhone('');
   };
 
   return (
@@ -396,6 +407,11 @@ export function App() {
                   <p className="hint">
                     This wallet already has a number on chain, but the oracle has lost track of it (it may have
                     restarted). Enter the same number again to reconnect it. No new transaction needed.
+                  </p>
+                ) : isMock ? (
+                  <p className="hint">
+                    Demo mode: this is a made-up number (+999 isn't any country's code), so your swaps can't lock
+                    anyone else's wallet.
                   </p>
                 ) : null}
               </form>
