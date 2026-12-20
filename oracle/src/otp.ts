@@ -22,23 +22,42 @@ export class OtpBook {
   }
 
   issue(account: string, phone: string): string {
+    if (this.#pending.size > 10_000) this.#sweep();
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     this.#pending.set(key(account, phone), { code, expiresAt: this.#now() + this.#ttlSecs, attemptsLeft: 5 });
     return code;
   }
 
-  /** True once, for the right code, before it expires or runs out of attempts. */
-  verify(account: string, phone: string, code: string): boolean {
+  /**
+   * True for the right code before it expires. A right code stays valid until
+   * `spend`, because linking asks twice: once for the hash to sign, and once
+   * more after the owner has signed it on chain. Five wrong tries burn it.
+   */
+  check(account: string, phone: string, code: string): boolean {
     const k = key(account, phone);
     const p = this.#pending.get(k);
     if (!p || p.expiresAt < this.#now()) {
       this.#pending.delete(k);
       return false;
     }
-    p.attemptsLeft -= 1;
-    const ok = code.length === p.code.length && timingSafeEqual(Buffer.from(code), Buffer.from(p.code));
-    if (ok || p.attemptsLeft <= 0) this.#pending.delete(k);
+    const given = Buffer.from(code);
+    const expected = Buffer.from(p.code);
+    const ok = given.length === expected.length && timingSafeEqual(given, expected);
+    if (!ok) {
+      p.attemptsLeft -= 1;
+      if (p.attemptsLeft <= 0) this.#pending.delete(k);
+    }
     return ok;
+  }
+
+  /** Forget the code once the link is done. */
+  spend(account: string, phone: string): void {
+    this.#pending.delete(key(account, phone));
+  }
+
+  #sweep() {
+    const now = this.#now();
+    for (const [k, p] of this.#pending) if (p.expiresAt < now) this.#pending.delete(k);
   }
 }
 

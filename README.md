@@ -92,7 +92,7 @@ flowchart LR
 ```
 
 1. The wallet is a passkey smart account made with [Smart Account Kit](https://github.com/stellar/smart-account-kit) (OpenZeppelin `stellar-accounts` v0.8).
-2. To link a phone, you prove you hold the number with a one-time code and then sign `registry.link`. Only a keyed hash of the number goes on chain.
+2. To link a phone, you prove you hold the number with a one-time code. Only then does the oracle give you the number's keyed hash, which you sign into `registry.link`. The number itself never goes on chain.
 3. Turning Ringfence on attaches the policy to the wallet's passkey rule. From then on the account calls `enforce` on everything it authorizes.
 4. Before a large action, the oracle asks the operator for the latest SIM and device change dates and writes the answer to the carrier registry.
 5. Operators also push swap notifications. The oracle records the alarm right away (that's the tripwire), and the policy refuses anything outgoing until the cooldown is over.
@@ -186,7 +186,7 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 - The policy does its own signer check. In OpenZeppelin smart accounts, once a rule has a policy, the policy decides which signers are needed ([stellar-contracts#975](https://github.com/OpenZeppelin/stellar-contracts/issues/975)). Ringfence never authorizes anything unless at least one signer from the rule has signed.
 - You can't sneak around it with `execute`. Calls made through the account's `execute` are judged by what they actually call, and allowances are counted per token per UTC day, so splitting a payment into smaller ones doesn't help.
 - Your passkey is the only key in the browser. Fees go through a small relay on the oracle, which only pays for deploying a Ringfence wallet and for calls the wallet itself signed, with a fee cap and a rate limit.
-- Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code.
+- Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out, so it can't be used to look up which wallet a number belongs to.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 
 One thing to know: with the policy installed, re-link a phone through the account's `execute` (the app already does this). A direct `registry.link` call would put the registry on the call stack while the policy reads it, and Soroban refuses that kind of re-entry.

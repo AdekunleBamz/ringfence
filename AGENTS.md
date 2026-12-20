@@ -22,7 +22,7 @@ To run the oracle alone without a chain: `cd oracle && DRY_RUN=1 npm start`.
 
 - Oracle on Render: `render.yaml` (New > Blueprint). One web service runs the oracle with the mock operator inside it. Render asks once for `ORACLE_SECRET` (the value in `oracle/.env`) and `FEE_PAYER_SECRET` (from `.live/render.env`), and generates `PHONE_PEPPER` and `WEBHOOK_TOKEN`. On an existing service, add `FEE_PAYER_SECRET` under Environment. Leave `PUBLIC_URL` unset so the mock operator's swap webhook goes over loopback.
 - Web app on Vercel: set the project's Root Directory to `app`. `app/vercel.json` runs `npm ci` (npm installs the whole workspace from the repo root), then the app's own build, and serves `app/dist`. Don't use `--workspace` flags there: Vercel runs commands inside `app/`, where npm can't resolve them. `npm run live:env -- <oracle https URL>` makes the live oracle's fee payer (`ringfence-relay`) and writes `.live/render.env` (`FEE_PAYER_SECRET` for Render) and `.live/vercel.env` (the app's settings, no secrets). Both are git-ignored. Never reuse `ringfence-live-fee-payer`: an older build shipped that key inside the public app.
-- The free Render plan sleeps when idle, and its disk is wiped on restart, so linked numbers in `data/links.json` can be lost. Alarms already on chain stay.
+- The free Render plan sleeps when idle, and its disk is wiped on restart, so linked numbers in `data/links.json` can be lost. Alarms already on chain stay, and entering the same number again in the app reconnects it without a new transaction.
 
 ## How to test
 
@@ -58,4 +58,5 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 - Smart Account Kit drops simulation diagnostic events, so a refused payment reaches the app as `[5001] Re-simulation failed: HostError: Error(Auth, InvalidAction)`. `explainRefusal` in `app/src/lib/verdict.ts` names the reason from the carrier status, using the same rules as the contract.
 - Alarms can't be cleared by design. Use "start over" in the app to rerun the demo with a new wallet.
 - With the policy installed, re-link a phone through the account's `execute`, not a direct `registry.link` (Soroban re-entry rule).
+- Linking is two calls. `POST /link/start` issues a code (`devCode` comes back in mock mode). `POST /link/verify` with the right code answers `{ linked: false, phoneHash }` until the chain holds that hash for the account; the app signs `registry.link` and calls it again with the same code, which stores the link and runs the first check. A number already linked on chain reconnects on the first call. The hash is never returned before the code checks out.
 - The registry rejects oracle reports stamped more than 300 s ahead of ledger time.

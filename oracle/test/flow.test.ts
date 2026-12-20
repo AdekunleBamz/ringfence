@@ -84,25 +84,37 @@ describe('mock operator (CAMARA SIM Swap v1 / Device Swap v1)', () => {
 });
 
 describe('oracle flow', () => {
-  it('links a phone only after the code and the on-chain link match', async () => {
+  it('hands out the phone hash only for the right code, then links once the chain agrees', async () => {
     const start = await call('POST', '/link/start', { account: ACCOUNT, phoneNumber: '+234 803 123 4567' });
     assert.equal(start.status, 200);
-    assert.match(start.json.phoneHash, /^[0-9a-f]{64}$/);
+    assert.equal(start.json.phoneHash, undefined);
     assert.match(start.json.devCode, /^\d{6}$/);
+    const code = start.json.devCode;
 
-    // Owner hasn't signed registry.link yet.
-    const early = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code: start.json.devCode });
-    assert.equal(early.status, 409);
-    assert.equal(early.json.error.code, 'NOT_LINKED_ON_CHAIN');
+    const wrongCode = code === '000000' ? '111111' : '000000';
+    const wrong = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code: wrongCode });
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.json.error.code, 'BAD_CODE');
+    assert.equal(wrong.json.phoneHash, undefined);
 
-    // That attempt used the code, so get a new one, sign the link, verify.
-    const again = await call('POST', '/link/start', { account: ACCOUNT, phoneNumber: PHONE });
-    registry.link(ACCOUNT, again.json.phoneHash);
-    const ok = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code: again.json.devCode });
+    // Right code, but the owner hasn't signed registry.link yet: here's the hash to sign.
+    const toSign = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code });
+    assert.equal(toSign.status, 200);
+    assert.equal(toSign.json.linked, false);
+    assert.match(toSign.json.phoneHash, /^[0-9a-f]{64}$/);
+
+    registry.link(ACCOUNT, toSign.json.phoneHash);
+    const ok = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code });
     assert.equal(ok.status, 200);
+    assert.equal(ok.json.linked, true);
+    assert.equal(ok.json.phoneHash, toSign.json.phoneHash);
     assert.match(ok.json.txHash, /^dryrun-/);
     assert.equal(ok.json.signals.simSwapAt, 0);
     assert.equal(ok.json.signals.simWindowSecs, 120 * 86_400);
+
+    // The code is spent once the link is done.
+    const reused = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code });
+    assert.equal(reused.status, 400);
   });
 
   it('rejects a wrong code', async () => {

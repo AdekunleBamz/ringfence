@@ -100,11 +100,13 @@ describe('parseSwapEvent', () => {
 });
 
 describe('OtpBook', () => {
-  it('accepts the right code once', () => {
+  it('keeps accepting the right code until it is spent', () => {
     const otp = new OtpBook();
     const code = otp.issue('C1', '+1');
-    assert.equal(otp.verify('C1', '+1', code), true);
-    assert.equal(otp.verify('C1', '+1', code), false);
+    assert.equal(otp.check('C1', '+1', code), true);
+    assert.equal(otp.check('C1', '+1', code), true);
+    otp.spend('C1', '+1');
+    assert.equal(otp.check('C1', '+1', code), false);
   });
 
   it('expires codes', () => {
@@ -112,21 +114,27 @@ describe('OtpBook', () => {
     const otp = new OtpBook({ ttlSecs: 60, now: () => now });
     const code = otp.issue('C1', '+1');
     now = 61;
-    assert.equal(otp.verify('C1', '+1', code), false);
+    assert.equal(otp.check('C1', '+1', code), false);
   });
 
   it('locks after five wrong tries', () => {
     const otp = new OtpBook();
     const code = otp.issue('C1', '+1');
     const wrong = code === '000000' ? '111111' : '000000';
-    for (let i = 0; i < 5; i++) assert.equal(otp.verify('C1', '+1', wrong), false);
-    assert.equal(otp.verify('C1', '+1', code), false);
+    for (let i = 0; i < 5; i++) assert.equal(otp.check('C1', '+1', wrong), false);
+    assert.equal(otp.check('C1', '+1', code), false);
+  });
+
+  it('treats a code with odd characters as wrong instead of throwing', () => {
+    const otp = new OtpBook();
+    otp.issue('C1', '+1');
+    assert.equal(otp.check('C1', '+1', '12345é'), false);
   });
 
   it('binds the code to the account and number', () => {
     const otp = new OtpBook();
     const code = otp.issue('C1', '+1');
-    assert.equal(otp.verify('C2', '+1', code), false);
-    assert.equal(otp.verify('C1', '+2', code), false);
+    assert.equal(otp.check('C2', '+1', code), false);
+    assert.equal(otp.check('C1', '+2', code), false);
   });
 });

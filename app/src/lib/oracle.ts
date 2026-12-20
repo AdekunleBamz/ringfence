@@ -23,6 +23,10 @@ export type Health = {
 };
 export type Report = { txHash: string; signals: CarrierStatus };
 export type StatusView = { linked: boolean; phone: string | null; status: CarrierStatus | null; now: number };
+/** Until the chain holds the number's hash, /link/verify hands it over to sign; then it reports the first check. */
+export type LinkResult =
+  | { linked: false; phoneHash: string }
+  | (Report & { linked: true; phoneHash: string; phone: string });
 export type DemoSwap = {
   event: { type: string; time: string };
   webhook: { status: number; body: { reports?: Array<Report & { account: string }> } } | null;
@@ -48,10 +52,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export const oracle = {
   health: () => call<Health>('/health'),
-  startLink: (account: string, phoneNumber: string) =>
-    call<{ phoneHash: string; devCode?: string }>('/link/start', { account, phoneNumber }),
+  startLink: (account: string, phoneNumber: string) => call<{ devCode?: string }>('/link/start', { account, phoneNumber }),
   verifyLink: (account: string, phoneNumber: string, code: string) =>
-    call<Report & { phone: string; phoneHash: string }>('/link/verify', { account, phoneNumber, code }),
+    call<LinkResult>('/link/verify', { account, phoneNumber, code }),
   check: (account: string) => call<Report>('/check', { account }),
   status: (account: string) => call<StatusView>(`/status?account=${encodeURIComponent(account)}`),
   demoSwap: (account: string, kind: 'sim' | 'device') => call<DemoSwap>('/demo/swap', { account, kind }),

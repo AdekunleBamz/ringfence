@@ -131,34 +131,35 @@ export function createOracleServer(deps: OracleDeps): Server {
       const phone = phoneFrom(body);
       const code = deps.otp.issue(account, phone);
       log(`[link] code issued for ${short(account)} ${maskPhone(phone)}`);
-      return {
-        phoneHash: phoneHash(phone, deps.pepper),
-        // Demo only: a real deployment sends the code to the phone instead.
-        devCode: deps.mode === 'mock' ? code : undefined,
-      };
+      // Demo only: a real deployment sends the code to the phone instead.
+      return deps.mode === 'mock' ? { devCode: code } : {};
     },
 
     /**
-     * Step 2: the owner has signed `registry.link(account, phoneHash)` on
-     * chain. Check the code and the on-chain link, then run the first carrier
-     * check so the account starts with a status.
+     * Step 2: prove you hold the number. Only a right code gets the number's
+     * keyed hash back, so nobody can ask the oracle which wallet a number
+     * belongs to. Until the chain holds that hash for the account, the answer
+     * is the hash to sign into `registry.link`, and the code stays valid for
+     * the next call. Once the chain agrees, the link is stored and the first
+     * carrier check runs. A number already linked on chain (the oracle lost its
+     * store, say) reconnects without a new transaction.
      */
     'POST /link/verify': async (req) => {
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
       const code = typeof body.code === 'string' ? body.code.trim() : '';
-      if (!deps.otp.verify(account, phone, code)) {
+      if (!deps.otp.check(account, phone, code)) {
         throw new HttpError(400, 'BAD_CODE', 'That code is wrong or expired');
       }
       const hash = phoneHash(phone, deps.pepper);
-      const onChain = await deps.registry.phoneOf(account);
-      if (onChain !== hash) {
-        throw new HttpError(409, 'NOT_LINKED_ON_CHAIN', 'Sign registry.link for this number first');
+      if ((await deps.registry.phoneOf(account)) !== hash) {
+        return { linked: false, phoneHash: hash };
       }
+      deps.otp.spend(account, phone);
       const link: Link = { account, phone, phoneHash: hash, verifiedAt: now() };
       deps.store.set(link);
-      return { phoneHash: hash, phone: maskPhone(phone), ...(await checkAndReport(link)) };
+      return { linked: true, phoneHash: hash, phone: maskPhone(phone), ...(await checkAndReport(link)) };
     },
 
     /** A fresh carrier check, written on chain. Apps call this before big actions. */

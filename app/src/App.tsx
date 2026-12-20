@@ -41,7 +41,7 @@ export function App() {
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [pending, setPending] = useState<{ phoneHash: string; devCode?: string } | null>(null);
+  const [pending, setPending] = useState<{ devCode?: string } | null>(null);
   const [code, setCode] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('5');
@@ -180,10 +180,28 @@ export function App() {
     e.preventDefault();
     if (!account || !pending) return;
     void run('Linking your phone…', async () => {
-      const linkTx = await wallet.execute(config.registryId, 'link', linkArgs(account, pending.phoneHash));
-      add({ tone: 'ok', title: 'Phone linked on chain', detail: 'Only a keyed hash of the number is stored.', txHash: linkTx });
-      const first = await oracle.verifyLink(account, phone, code);
-      add({ tone: 'ok', title: 'First carrier check recorded', detail: describe(first.signals), txHash: first.txHash });
+      // The oracle only hands over the number's keyed hash once the code is right.
+      let res = await oracle.verifyLink(account, phone, code);
+      if (res.linked) {
+        add({
+          tone: 'ok',
+          title: 'Phone link restored',
+          detail: 'This number was already linked on chain, so no new transaction was needed.',
+        });
+      } else {
+        const linkTx = await wallet.execute(config.registryId, 'link', linkArgs(account, res.phoneHash));
+        add({ tone: 'ok', title: 'Phone linked on chain', detail: 'Only a keyed hash of the number is stored.', txHash: linkTx });
+        // Give the oracle's view of the chain a moment to catch up with the new link.
+        for (let tries = 0; ; tries++) {
+          res = await oracle.verifyLink(account, phone, code);
+          if (res.linked || tries === 3) break;
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        }
+        if (!res.linked) {
+          throw new Error("The oracle can't see the new link on chain yet. Wait a few seconds, then press Confirm and link again.");
+        }
+      }
+      add({ tone: 'ok', title: 'Carrier check recorded', detail: describe(res.signals), txHash: res.txHash });
       setPending(null);
     });
   };
