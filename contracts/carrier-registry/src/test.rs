@@ -31,6 +31,11 @@ fn phone(env: &Env, byte: u8) -> BytesN<32> {
     BytesN::from_array(env, &[byte; 32])
 }
 
+/// The error a `try_` call returns when the contract panics with `err`.
+fn host_error(err: RegistryError) -> soroban_sdk::Error {
+    err.into()
+}
+
 #[test]
 fn link_then_report_stores_status() {
     let s = setup();
@@ -56,7 +61,7 @@ fn report_needs_the_oracle() {
 fn report_for_unlinked_account_fails() {
     let s = setup();
     let res = s.client.try_report(&s.account, &0, &0, &0, &NOW);
-    assert!(res.is_err(), "expected error for unlinked account");
+    assert_eq!(res, Err(Ok(host_error(RegistryError::NotLinked))));
 }
 
 #[test]
@@ -64,7 +69,7 @@ fn report_from_the_future_fails() {
     let s = setup();
     s.client.link(&s.account, &phone(&s.env, 1));
     let res = s.client.try_report(&s.account, &0, &0, &0, &(NOW + 301));
-    assert!(res.is_err(), "expected error for report from future");
+    assert_eq!(res, Err(Ok(host_error(RegistryError::CheckFromFuture))));
 }
 
 #[test]
@@ -73,7 +78,7 @@ fn older_report_cannot_replace_newer_one() {
     s.client.link(&s.account, &phone(&s.env, 1));
     s.client.report(&s.account, &0, &0, &0, &NOW);
     let res = s.client.try_report(&s.account, &0, &0, &0, &(NOW - 1));
-    assert!(res.is_err(), "expected error for out-of-order report");
+    assert_eq!(res, Err(Ok(host_error(RegistryError::CheckOutOfOrder))));
 }
 
 #[test]
