@@ -20,6 +20,8 @@ The oracle sits on a free Render server that sleeps when nobody is using it. If 
 
 A SIM swap is when a thief gets your mobile operator to move your number onto a SIM card they hold. From that point every SMS code meant for you goes to them, and they use those codes to reset whatever trusts your number: your email, your exchange account, the cloud account that syncs your passkeys. Once they have those, a "seedless" wallet is theirs too.
 
+It isn't rare. Cifas, the UK fraud prevention service, recorded almost 3,000 unauthorised SIM swaps in 2024, up 1,055% from 2023 ([Cifas](https://www.cifas.org.uk/newsroom/huge-surge-see-sim-swaps-hit-telco-and-mobile)). The FBI's IC3 received 982 SIM swap complaints in 2024, with about $26 million lost ([IC3 2024 report](https://ic3.gov/AnnualReport/Reports/2024_IC3Report.pdf)). In Nigeria, the central bank and the telecoms regulator launched a system in April 2026 that lets banks check whether the number behind a transaction was recently swapped ([bne IntelliNews](https://www.intellinews.com/nigeria-launches-identity-risk-management-system-to-curb-sim-swap-fraud-in-banking-system-439048/)).
+
 Banks already deal with this. Right before a payment they ask the operator whether the SIM changed recently, through standard network APIs ([CAMARA](https://camaraproject.org) SIM Swap and Device Swap, sold through GSMA Open Gateway). Crypto wallets don't ask. I wanted a wallet that does ask, and where the answer is enforced on chain instead of by an app that has to remember to say no.
 
 ## What it does
@@ -102,6 +104,8 @@ I kept the decision rules in [`contracts/ringfence-core`](contracts/ringfence-co
 ## Who it's for
 
 Mainly phone-first wallets and on/off-ramps in places where your phone number already is your identity. That covers a lot of Africa, Latin America, and South and Southeast Asia, and SIM swap fraud is common in all of them. It also fits any wallet that lets people recover their account by phone number. SMS recovery is the easiest kind for normal users, and SIM swap is exactly where it breaks.
+
+The operator side already exists in those markets. Cell C, MTN and Telkom in South Africa joined GSMA Open Gateway in 2024 to offer SIM Swap checks ([ITWeb](https://itweb.co.za/article/sa-telcos-tap-into-global-network-to-curb-fraud/Pero3MZ3Ej6qQb6m)), and Airtel, Jio and Vodafone Idea have launched theirs in India ([GSMA](https://www.gsma.com/newsroom/press-release/indian-mobile-operators-help-online-businesses-combat-scams-and-identity-theft-through-new-federated-network-services-supported-by-gsma-open-gateway/)). Ringfence speaks the same CAMARA API, so it can plug into any of them.
 
 ## What's real and what's mocked
 
