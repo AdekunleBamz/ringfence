@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import type { IncomingMessage } from 'node:http';
 import { clientAddress } from '../src/client-address.ts';
@@ -212,6 +216,37 @@ describe('loadConfig', () => {
     const moved = camaraOf({ ...operator, CAMARA_OTP_VERSION: 'v2', CAMARA_OTP_PATH: '/otp/v2' });
     assert.deepEqual([moved.otpVersion, moved.otpPath], ['v2', '/otp/v2']);
     assert.throws(() => loadConfig({ ...operator, CAMARA_OTP_VERSION: 'v3' }), /CAMARA_OTP_VERSION must be v1/);
+    assert.deepEqual(camaraOf(operator).scopes, {
+      simSwap: 'sim-swap:retrieve-date',
+      deviceSwap: 'device-swap:retrieve-date',
+      otp: 'one-time-password-sms:send-validate',
+    });
+    assert.equal(camaraOf({ ...operator, CAMARA_SCOPE: 'openid all' }).scopes.otp, 'openid all');
+  });
+
+  it('reads client credentials for the token endpoint, and refuses ones that cannot work', () => {
+    const oauth = { ...operator, CAMARA_TOKEN_URL: 'https://operator.example/oauth/token', CAMARA_CLIENT_ID: 'ringfence' };
+    assert.equal(camaraOf(operator).token, null);
+    assert.deepEqual(camaraOf({ ...oauth, CAMARA_CLIENT_SECRET: 'shh' }).token?.auth, { method: 'client_secret_basic', secret: 'shh' });
+    assert.equal(camaraOf({ ...oauth, CAMARA_CLIENT_SECRET: 'shh', CAMARA_CLIENT_AUTH: 'client_secret_post' }).token?.auth.method, 'client_secret_post');
+
+    // A key turns on private_key_jwt, CAMARA's method. Hosts often keep the PEM on one line with \n in it.
+    const pem = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const oneLine = camaraOf({ ...oauth, CAMARA_CLIENT_KEY: pem.replace(/\n/g, '\\n'), CAMARA_CLIENT_KEY_ID: 'k1' }).token?.auth;
+    assert.equal(oneLine?.method, 'private_key_jwt');
+    assert.equal(oneLine?.method === 'private_key_jwt' && oneLine.keyId, 'k1');
+    const file = join(mkdtempSync(join(tmpdir(), 'ringfence-')), 'client.pem');
+    writeFileSync(file, pem);
+    assert.equal(camaraOf({ ...oauth, CAMARA_CLIENT_KEY_FILE: file }).token?.auth.method, 'private_key_jwt');
+
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_TOKEN_URL: 'http://operator.example/token', CAMARA_CLIENT_SECRET: 'shh' }), /https/);
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_ID: '', CAMARA_CLIENT_SECRET: 'shh' }), /CAMARA_CLIENT_ID/);
+    assert.throws(() => loadConfig(oauth), /CAMARA_CLIENT_SECRET is missing/);
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_AUTH: 'private_key_jwt' }), /CAMARA_CLIENT_KEY/);
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_SECRET: 'shh', CAMARA_CLIENT_AUTH: 'mtls' }), /CAMARA_CLIENT_AUTH/);
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_KEY_FILE: join(tmpdir(), 'no-such-key.pem') }), /can't be read/);
+    const both = { ...oauth, CAMARA_CLIENT_SECRET: 'shh', CAMARA_HEADERS: '{"Authorization":"Bearer x"}' };
+    assert.throws(() => loadConfig(both), /not both/);
   });
 
   it("shows Render's commit, shortened, and nothing when there isn't one", () => {

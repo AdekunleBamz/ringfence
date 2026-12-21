@@ -15,6 +15,7 @@
  */
 import { CamaraCarrier } from './carrier.ts';
 import { loadConfig } from './config.ts';
+import { TokenSource } from './operator-auth.ts';
 import { startMockCamara } from './mock-camara.ts';
 import { normalizePhone } from './phone.ts';
 
@@ -53,8 +54,22 @@ if (cfg.carrier.mode === 'mock') {
   );
   console.log(`Carrier: the bundled mock operator (set CARRIER_MODE=camara for a real one)\n`);
 } else {
-  carrier = new CamaraCarrier({ ...cfg.carrier, timeoutMs: 8_000 }, { name: 'camara', fetch: loggingFetch });
-  console.log(`Carrier: ${cfg.carrier.baseUrl}\n`);
+  const c = cfg.carrier;
+  // The token request isn't printed: it carries the client's credentials.
+  const token = c.token ? new TokenSource(c.token) : null;
+  carrier = new CamaraCarrier(
+    {
+      baseUrl: c.baseUrl,
+      simSwapPath: c.simSwapPath,
+      deviceSwapPath: c.deviceSwapPath,
+      headers: c.headers,
+      token,
+      scopes: c.scopes,
+      timeoutMs: 8_000,
+    },
+    { name: 'camara', fetch: loggingFetch },
+  );
+  console.log(`Carrier: ${c.baseUrl}${token ? ` (tokens from ${token.url})` : ''}\n`);
 }
 
 try {

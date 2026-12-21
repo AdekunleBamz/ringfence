@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import type { OtpVersion } from './link-codes.ts';
+import { clientKey, type TokenSettings } from './operator-auth.ts';
 
 export type OracleConfig = {
   port: number;
@@ -32,6 +34,10 @@ export type OracleConfig = {
         /** Path of the operator's One Time Password SMS API, which texts the link codes. */
         otpPath: string;
         headers: Record<string, string>;
+        /** OAuth client credentials for operators that hand out access tokens; null when CAMARA_HEADERS carries the auth. */
+        token: TokenSettings | null;
+        /** Scopes to ask the token endpoint for, per API. */
+        scopes: { simSwap: string; deviceSwap: string; otp: string };
       };
 };
 
@@ -61,6 +67,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
     if (otpVersion !== 'v1' && otpVersion !== 'v2') {
       throw new Error('CAMARA_OTP_VERSION must be v1 (One Time Password SMS 1.1.x) or v2 (2.0.0)');
     }
+    const headers = parseHeaders(env.CAMARA_HEADERS);
+    const scope = env.CAMARA_SCOPE?.trim();
     carrier = {
       mode,
       baseUrl: required('CAMARA_BASE_URL').replace(/\/$/, ''),
@@ -68,7 +76,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
       deviceSwapPath: env.CAMARA_DEVICE_SWAP_PATH === 'off' ? null : (env.CAMARA_DEVICE_SWAP_PATH ?? '/device-swap/v1'),
       otpVersion,
       otpPath: env.CAMARA_OTP_PATH ?? `/one-time-password-sms/${otpVersion}`,
-      headers: parseHeaders(env.CAMARA_HEADERS),
+      headers,
+      token: tokenSettings(env, headers),
+      // The scopes the CAMARA specs name, unless the provider wants one scope for everything.
+      scopes: {
+        simSwap: scope || 'sim-swap:retrieve-date',
+        deviceSwap: scope || 'device-swap:retrieve-date',
+        otp: scope || 'one-time-password-sms:send-validate',
+      },
     };
   }
 
@@ -111,6 +126,45 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
         : { feePayerSecret, accountWasmHash, maxFeeStroops: maxFee ? BigInt(maxFee) : RELAY_MAX_FEE_STROOPS },
     carrier,
   };
+}
+
+/**
+ * Client credentials for the operator's token endpoint. CAMARA's security
+ * profile signs in with private_key_jwt (CAMARA_CLIENT_KEY or
+ * CAMARA_CLIENT_KEY_FILE); sandboxes often use a client secret instead.
+ */
+function tokenSettings(env: NodeJS.ProcessEnv, headers: Record<string, string>): TokenSettings | null {
+  const url = env.CAMARA_TOKEN_URL?.trim();
+  if (!url) return null;
+  if (!/^https:\/\//.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) {
+    throw new Error('CAMARA_TOKEN_URL must be an https URL');
+  }
+  if (Object.keys(headers).some((name) => name.toLowerCase() === 'authorization')) {
+    throw new Error('Set CAMARA_TOKEN_URL or an Authorization header in CAMARA_HEADERS, not both');
+  }
+  const clientId = env.CAMARA_CLIENT_ID?.trim();
+  if (!clientId) throw new Error('CAMARA_CLIENT_ID is missing. The operator gives it to you with the client secret or key.');
+
+  let pem = env.CAMARA_CLIENT_KEY?.trim().replace(/\\n/g, '\n') || '';
+  const keyFile = env.CAMARA_CLIENT_KEY_FILE?.trim();
+  if (keyFile) {
+    try {
+      pem = readFileSync(keyFile, 'utf8');
+    } catch (err) {
+      throw new Error(`CAMARA_CLIENT_KEY_FILE can't be read: ${(err as Error).message}`);
+    }
+  }
+  const secret = env.CAMARA_CLIENT_SECRET?.trim() || '';
+  const method = env.CAMARA_CLIENT_AUTH?.trim() || (pem ? 'private_key_jwt' : 'client_secret_basic');
+  if (method === 'private_key_jwt') {
+    if (!pem) throw new Error('CAMARA_CLIENT_KEY or CAMARA_CLIENT_KEY_FILE is missing: private_key_jwt signs with your private key');
+    return { url, clientId, auth: { method, key: clientKey(pem), keyId: env.CAMARA_CLIENT_KEY_ID?.trim() || null } };
+  }
+  if (method === 'client_secret_basic' || method === 'client_secret_post') {
+    if (!secret) throw new Error(`CAMARA_CLIENT_SECRET is missing, and ${method} needs it`);
+    return { url, clientId, auth: { method, secret } };
+  }
+  throw new Error('CAMARA_CLIENT_AUTH must be private_key_jwt, client_secret_basic or client_secret_post');
 }
 
 /** CAMARA_HEADERS is a JSON object, e.g. {"Authorization":"Bearer ..."}. */
