@@ -4,6 +4,7 @@ import type { Carrier } from './carrier.ts';
 import { CarrierError } from './carrier.ts';
 import { parseSwapEvent } from './cloudevents.ts';
 import { clientAddress, type ClientAddressRule } from './client-address.ts';
+import { MemoryCodeLimits, codeLimiters, type CodeLimiters, type CodeLimits, type CodeTicket } from './code-limits.ts';
 import { StoreError } from './code-store.ts';
 import { CodeRefused, LocalCodes, type CodeCheck, type LinkCodes } from './link-codes.ts';
 import { OtpBook } from './otp.ts';
@@ -39,6 +40,11 @@ export type OracleDeps = {
   clientIp?: ClientAddressRule;
   /** The git commit this oracle runs, shown in /health so anyone can tell which code is live. */
   commit?: string | null;
+  /**
+   * Where link code counts are kept. Without it, they live in this process,
+   * with `limits.codes`; with Redis, every oracle on it counts together.
+   */
+  codeLimits?: CodeLimits;
   /** Who texts link codes and where waiting ones are kept, also shown in /health. */
   codesInfo?: { codes: 'operator' | 'twilio-verify'; codeStore: 'memory' | 'redis' };
   now?: () => number;
@@ -59,14 +65,7 @@ export type OracleLimits = {
    * Link codes. Each one is a text message someone pays for, and spreading
    * requests over many addresses mustn't get one number a flood of them.
    */
-  codes: {
-    /** Per number, by its keyed hash: the wait between two codes. */
-    gap: RateLimiter;
-    /** Per number, by its keyed hash, over a longer window. */
-    perNumber: RateLimiter;
-    /** Per wallet, over every number it tries. */
-    perAccount: RateLimiter;
-  };
+  codes: CodeLimiters;
 };
 
 /**
@@ -78,11 +77,7 @@ export function defaultLimits(): OracleLimits {
   return {
     checks: new RateLimiter(5, 60, 60_000),
     visitors: new RateLimiter(10, 200, 60_000),
-    codes: {
-      gap: new RateLimiter(1, 100_000, 30_000),
-      perNumber: new RateLimiter(3, 500, 15 * 60_000),
-      perAccount: new RateLimiter(5, 100_000, 60 * 60_000),
-    },
+    codes: codeLimiters(),
   };
 }
 
@@ -123,6 +118,7 @@ export function createOracleServer(deps: OracleDeps): Server {
   const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
   const log = deps.log ?? ((line: string) => console.log(line));
   const limits = { ...defaultLimits(), ...deps.limits };
+  const codeLimits = deps.codeLimits ?? new MemoryCodeLimits(limits.codes);
   const caller = (req: IncomingMessage) => clientAddress(req, deps.clientIp);
   const codes = deps.codes ?? new LocalCodes(new OtpBook(), { showCode: deps.mode === 'mock' });
 
@@ -162,21 +158,14 @@ export function createOracleServer(deps: OracleDeps): Server {
    * requests sent all at once can't slip past; `refund` gives the count back
    * when no text went out.
    */
-  function reserveCode(account: string, phone: string) {
-    const number = phoneHash(phone, deps.pepper);
-    const slots: Array<[RateLimiter, string]> = [
-      [limits.codes.gap, number],
-      [limits.codes.perNumber, number],
-      [limits.codes.perAccount, account],
-    ];
-    const waitMs = Math.max(...slots.map(([limiter, key]) => limiter.wait(key)));
-    if (waitMs > 0) {
-      const secs = Math.ceil(waitMs / 1000);
+  async function reserveCode(account: string, phone: string): Promise<CodeTicket> {
+    const counted = await viaOperator(() => codeLimits.reserve(phoneHash(phone, deps.pepper), account));
+    if ('waitMs' in counted) {
+      const secs = Math.ceil(counted.waitMs / 1000);
       const when = secs < 90 ? `${secs} seconds` : `${Math.ceil(secs / 60)} minutes`;
       throw new HttpError(429, 'TOO_MANY_CODES', `Too many codes for this number or wallet. Try again in ${when}.`, secs);
     }
-    for (const [limiter, key] of slots) limiter.take(key);
-    return { refund: () => slots.forEach(([limiter, key]) => limiter.refund(key)) };
+    return counted.ticket;
   }
 
   /** Ask the carrier, then write the answer on chain. */
@@ -262,10 +251,12 @@ export function createOracleServer(deps: OracleDeps): Server {
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
-      const counted = reserveCode(account, phone);
-      const sent = await viaOperator(() => codes.send(account, phone)).catch((err: unknown) => {
+      const counted = await reserveCode(account, phone);
+      const sent = await viaOperator(() => codes.send(account, phone)).catch(async (err: unknown) => {
         // The operator failed or didn't answer, so most likely no text went out. This try doesn't count.
-        if (err instanceof HttpError && (err.code === 'CARRIER_UNAVAILABLE' || err.code === 'OPERATOR_BUSY')) counted.refund();
+        if (err instanceof HttpError && (err.code === 'CARRIER_UNAVAILABLE' || err.code === 'OPERATOR_BUSY')) {
+          await counted.refund().catch((e: unknown) => log(`[codes] ${String(e)}`));
+        }
         throw err;
       });
       log(`[link] code sent to ${maskPhone(phone)} for ${short(account)}`);

@@ -11,6 +11,7 @@ import {
 import { StoreError } from '../src/code-store.ts';
 import { RedisClient } from '../src/redis.ts';
 import { startFakeRedis } from './fake-redis.ts';
+import { startOracle } from './start-oracle.ts';
 
 /** The real windows, with a lower overall cap per number so tests can reach it. */
 const WINDOWS: CodeWindows = {
@@ -194,6 +195,25 @@ describe('code limits shared in Redis', () => {
       await assert.rejects(new RedisCodeLimits(redis).reserve('n1', 'wallet-a'), StoreError);
     } finally {
       redis.close();
+      await fake.close();
+    }
+  });
+
+  it('has the oracle refuse a second code to the same number from another oracle', async () => {
+    const fake = await startFakeRedis();
+    const clients = [new RedisClient(fake.url), new RedisClient(fake.url)];
+    const [a, b] = await Promise.all(clients.map((c) => startOracle({ codeLimits: new RedisCodeLimits(c) })));
+    try {
+      const phoneNumber = '+2348031234567';
+      const first = await a.post('/link/start', { account: `C${'A'.repeat(55)}`, phoneNumber });
+      assert.equal(first.status, 200);
+      const second = await b.post('/link/start', { account: `C${'B'.repeat(55)}`, phoneNumber });
+      assert.deepEqual([second.status, second.json.error.code], [429, 'TOO_MANY_CODES']);
+      assert.ok(Number(second.retryAfter) >= 29 && Number(second.retryAfter) <= 30);
+    } finally {
+      await a.stop();
+      await b.stop();
+      clients.forEach((c) => c.close());
       await fake.close();
     }
   });
