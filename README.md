@@ -185,7 +185,8 @@ CAMARA_HEADERS='{"Authorization":"Bearer <token>"}'
 # ...or OAuth client credentials, and the oracle gets and renews tokens itself
 CAMARA_TOKEN_URL=https://your-provider.example.com/oauth/token
 CAMARA_CLIENT_ID=<client id>
-CAMARA_CLIENT_KEY_FILE=/etc/secrets/camara-client.pem   # private_key_jwt, what CAMARA asks for
+CAMARA_CLIENT_KEY_FILE=<path from npm run setup:operator-key>   # private_key_jwt, what CAMARA asks for
+CAMARA_CLIENT_KEY_ID=<key ID it prints>
 ```
 
 The same operator texts the link codes through its One Time Password SMS API. The operator makes each code and checks it. The oracle passes along what the user typed, and once the operator accepts it, keeps a keyed hash of it until the second confirm of the two-step link. Codes are 4 to 10 letters or digits, since operators pick the format, and the oracle turns away anything else before it reaches the operator.
@@ -225,7 +226,7 @@ What the oracle would write on chain:
 
 Their sandbox has no Device Swap API, so the oracle skipped it and carried on, which is what it's built to do. A SIM swap from 0.4 days earlier means Ringfence would hold large payments until 72 hours after that swap.
 
-Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`. For that, put an RSA (2048 bits or more) or P-256 private key in `CAMARA_CLIENT_KEY_FILE`, or in `CAMARA_CLIENT_KEY` on one line with `\n`, and set `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
+Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`, and `npm run setup:operator-key` makes the key pair for it. The private key stays in `.live/`, which git ignores. The public key goes to `oracle/operator-jwks.json`, which you publish and give the operator as your JWK URL, and the command prints the two lines for `oracle/.env`. Your own RSA (2048 bits or more) or P-256 key works too, in `CAMARA_CLIENT_KEY_FILE` or in `CAMARA_CLIENT_KEY` on one line with `\n`, with `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
 
 ## Security model
 
