@@ -119,6 +119,12 @@ describe('oracle and its code store', () => {
       const back = await oracle.post('/link/verify', { ...link, code });
       assert.equal(back.status, 200);
       assert.match(back.json.phoneHash, /^[0-9a-f]{64}$/);
+      const health = (await (await fetch(`${oracle.url}/health`)).json()) as Record<string, unknown>;
+      assert.deepEqual(
+        [health.codes, health.codeStore],
+        ['operator', 'memory'],
+        'the defaults, when the oracle is told nothing',
+      );
     } finally {
       await oracle.stop();
       client.close();

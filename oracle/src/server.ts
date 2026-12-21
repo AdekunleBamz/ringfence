@@ -39,6 +39,8 @@ export type OracleDeps = {
   clientIp?: ClientAddressRule;
   /** The git commit this oracle runs, shown in /health so anyone can tell which code is live. */
   commit?: string | null;
+  /** Who texts link codes and where waiting ones are kept, also shown in /health. */
+  codesInfo?: { codes: 'operator' | 'twilio-verify'; codeStore: 'memory' | 'redis' };
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -234,6 +236,8 @@ export function createOracleServer(deps: OracleDeps): Server {
       registry: deps.registry.contractId,
       feeRelay: deps.relay?.address ?? null,
       commit: deps.commit ?? null,
+      codes: deps.codesInfo?.codes ?? 'operator',
+      codeStore: deps.codesInfo?.codeStore ?? 'memory',
     }),
 
     /** The address the rate limits count you as, so anyone can check the proxy setup. */

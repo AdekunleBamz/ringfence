@@ -37,5 +37,5 @@ export async function startOracle(overrides: Partial<Parameters<typeof createOra
     };
   };
   const stop = () => new Promise<void>((resolve) => oracle.close(() => resolve()));
-  return { post, stop, lines };
+  return { url, post, stop, lines };
 }
