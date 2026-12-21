@@ -295,6 +295,40 @@ export class OperatorCodes extends ProviderCodes {
   }
 }
 
+/** A made-up demo number: +999 isn't any country's code, so no real provider could text it. */
+export const isDemoNumber = (phone: string) => phone.startsWith('+999');
+
+/**
+ * Codes for a demo that also sends real texts: made-up +999 numbers stay with
+ * the bundled operator, which hands the code to the app, and real numbers go
+ * to a real provider such as Twilio Verify.
+ */
+export class SplitCodes implements LinkCodes {
+  readonly #demo: LinkCodes;
+  readonly #real: LinkCodes;
+
+  constructor(demo: LinkCodes, real: LinkCodes) {
+    this.#demo = demo;
+    this.#real = real;
+  }
+
+  send(account: string, phone: string) {
+    return this.#pick(phone).send(account, phone);
+  }
+
+  check(account: string, phone: string, code: string) {
+    return this.#pick(phone).check(account, phone, code);
+  }
+
+  spend(account: string, phone: string) {
+    return this.#pick(phone).spend(account, phone);
+  }
+
+  #pick(phone: string) {
+    return isDemoNumber(phone) ? this.#demo : this.#real;
+  }
+}
+
 /** The key for pending codes' hashes, the same in every oracle that has this PHONE_PEPPER. */
 export function codeHashKey(pepper: string): Buffer {
   return createHmac('sha256', pepper).update('ringfence link codes').digest();

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CarrierError } from '../src/carrier.ts';
-import { CodeRefused, ProviderCodes, codeHashKey } from '../src/link-codes.ts';
+import { CodeRefused, OperatorCodes, ProviderCodes, SplitCodes, codeHashKey } from '../src/link-codes.ts';
+import { startMockCamara } from '../src/mock-camara.ts';
 import { TwilioVerify } from '../src/twilio-verify.ts';
 import { scripted } from './scripted-operator.ts';
 import { startOracle } from './start-oracle.ts';
@@ -143,6 +144,37 @@ describe('Twilio Verify', () => {
       assert.ok(oracle.lines.every((line) => !line.includes(SECRET)));
     } finally {
       await oracle.stop();
+    }
+  });
+
+  it('keeps +999 demo numbers with the bundled operator and texts real ones, and /health says so', async () => {
+    const operator = await startMockCamara({ port: 0 });
+    const twilio = scripted(started);
+    const demo = new OperatorCodes({
+      url: `${operator.url}/one-time-password-sms/v1`,
+      version: 'v1',
+      headers: {},
+      timeoutMs: 2_000,
+      hashKey: KEY,
+      peek: (phone) => operator.lastCode(phone),
+    });
+    const oracle = await startOracle({
+      mode: 'mock',
+      codes: new SplitCodes(demo, codesFor(twilio)),
+      codesInfo: { codes: 'twilio-verify', codeStore: 'memory' },
+    });
+    try {
+      const fake = await oracle.post('/link/start', { account: ACCOUNT, phoneNumber: '+99999991234' });
+      assert.match(fake.json.devCode, /^\d{6}$/, 'the demo number still gets its code on screen');
+      assert.equal(twilio.asked.length, 0);
+      const real = await oracle.post('/link/start', { account: ACCOUNT, phoneNumber: PHONE });
+      assert.deepEqual([real.status, real.json], [200, {}]);
+      assert.equal(twilio.asked.length, 1);
+      const health = (await (await fetch(`${oracle.url}/health`)).json()) as Record<string, unknown>;
+      assert.deepEqual([health.mode, health.codes, health.codeStore], ['mock', 'twilio-verify', 'memory']);
+    } finally {
+      await oracle.stop();
+      await operator.close();
     }
   });
 });
