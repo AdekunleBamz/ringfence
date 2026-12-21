@@ -18,8 +18,8 @@ services:
         value: mock
       # Optional, set on the service when wanted: LINK_CODES=twilio-verify with TWILIO_VERIFY_SERVICE_SID,
       # TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN gives real numbers a real text (+999 demo numbers keep
-      # their on-screen code), and CODE_STORE_URL (a Key Value internal URL) keeps waiting codes through
-      # restarts. /health shows both, as "codes" and "codeStore".
+      # their on-screen code), and CODE_STORE_URL (a Key Value internal URL) keeps waiting codes and
+      # their limits through restarts. /health shows both, as "codes" and "codeStore".
       - key: REGISTRY_ID
         value: CD7SZFBFM4XVOGIDK6YLBDSBJ6U7JLYW7CQZOGU7JUZ4Q7S4IEGLPH46
       # The oracle account's secret key, from oracle/.env. Render asks for it once.
