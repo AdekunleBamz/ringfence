@@ -7,7 +7,14 @@ import { randomTestNumber, saveTestNumber, savedTestNumber } from './lib/demo.ts
 import { nowSecs, short } from './lib/format.ts';
 import { oracle, OracleError, type Health, type StatusView } from './lib/oracle.ts';
 import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
-import { DEFAULT_GUARD, explainError, explainRefusal, verdict } from './lib/verdict.ts';
+import {
+  DEFAULT_GUARD,
+  describeCheck,
+  explainError,
+  explainRefusal,
+  verdict,
+  type CarrierStatus,
+} from './lib/verdict.ts';
 import * as wallet from './lib/wallet.ts';
 
 const protectedKey = (account: string) => `ringfence.protected.${account}`;
@@ -22,10 +29,8 @@ function loadLog(account: string): Entry[] {
   }
 }
 
-function describe(s: { simSwapAt: number; deviceSwapAt: number }): string {
-  if (s.simSwapAt === 0 && s.deviceSwapAt === 0) return 'No SIM or device swap reported.';
-  return 'The carrier reported a recent swap on this number.';
-}
+/** The activity log's line for a carrier check, by the same cooldowns as the status card. */
+const describe = (s: CarrierStatus) => describeCheck(nowSecs(), s, DEFAULT_GUARD);
 
 export function App() {
   const [account, setAccount] = useState<string | null>(() => wallet.savedAccount());
