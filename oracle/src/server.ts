@@ -30,6 +30,8 @@ export type OracleDeps = {
   limits?: OracleLimits;
   /** Where the caller's address comes from behind a proxy. Without it, the socket address is used. */
   clientIp?: ClientAddressRule;
+  /** The git commit this oracle runs, shown in /health so anyone can tell which code is live. */
+  commit?: string | null;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -126,6 +128,7 @@ export function createOracleServer(deps: OracleDeps): Server {
       registry: deps.registry.contractId,
       routes: [
         'GET /health',
+        'GET /whoami',
         'GET /status?account=C...',
         'POST /link/start',
         'POST /link/verify',
@@ -143,7 +146,11 @@ export function createOracleServer(deps: OracleDeps): Server {
       oracle: deps.registry.oracleAddress,
       registry: deps.registry.contractId,
       feeRelay: deps.relay?.address ?? null,
+      commit: deps.commit ?? null,
     }),
+
+    /** The address the rate limits count you as, so anyone can check the proxy setup. */
+    'GET /whoami': async (req) => ({ address: caller(req) }),
 
     /**
      * Fee relay for Smart Account Kit: the app sends a signed call, the oracle's

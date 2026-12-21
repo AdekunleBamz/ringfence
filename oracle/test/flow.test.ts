@@ -178,6 +178,12 @@ describe('oracle flow', () => {
     assert.deepEqual(ignored.json, { ignored: true });
   });
 
+  it('trusts no forwarded header unless configured to', async () => {
+    const res = await call('GET', '/whoami', undefined, { 'x-forwarded-for': '1.2.3.4', 'true-client-ip': '5.6.7.8' });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.address, '127.0.0.1');
+  });
+
   it('answers CORS preflight and unknown routes', async () => {
     const pre = await fetch(`${base}/check`, { method: 'OPTIONS' });
     assert.equal(pre.status, 204);

@@ -12,6 +12,8 @@ export type OracleConfig = {
     registryId: string;
     oracleSecret: string;
   };
+  /** The git commit being run, when the host says (Render sets RENDER_GIT_COMMIT). */
+  commit: string | null;
   /** Where the caller's address comes from behind a proxy, for rate limits. */
   clientIp: { header: string | null; trustedProxies: number };
   /** Fee relay for the web app (POST /relay). Null when FEE_PAYER_SECRET isn't set, or in a dry run. */
@@ -75,6 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
     pepper: dryRun ? (env.PHONE_PEPPER ?? 'dry-run-pepper-not-secret') : required('PHONE_PEPPER'),
     webhookToken: env.WEBHOOK_TOKEN?.trim() || null,
     clientIp: { header: clientIpHeader, trustedProxies: Number(trustedProxies) },
+    commit: env.RENDER_GIT_COMMIT?.trim().slice(0, 7) || null,
     dryRun,
     stellar: {
       rpcUrl: env.STELLAR_RPC_URL ?? TESTNET_RPC,

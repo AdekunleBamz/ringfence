@@ -257,6 +257,11 @@ describe('relay: HTTP route', () => {
     assert.equal(((await res.json()) as Record<string, unknown>).feeRelay, 'GFEEPAYER');
   });
 
+  it('tells callers which address the rate limits count them as', async () => {
+    const res = await fetch(`${base}/whoami`, { headers: { 'x-forwarded-for': '1.2.3.4', 'true-client-ip': '203.0.113.7' } });
+    assert.deepEqual(await res.json(), { address: '203.0.113.7' });
+  });
+
   it('says the relay is off when there is no fee payer', async () => {
     await stop();
     relay = null;

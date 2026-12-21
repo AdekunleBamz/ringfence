@@ -178,4 +178,9 @@ describe('loadConfig', () => {
     assert.deepEqual(custom.clientIp, { header: 'cf-connecting-ip', trustedProxies: 1 });
     assert.throws(() => loadConfig({ DRY_RUN: '1', TRUSTED_PROXIES: 'two' }), /TRUSTED_PROXIES/);
   });
+
+  it("shows Render's commit, shortened, and nothing when there isn't one", () => {
+    assert.equal(loadConfig({ DRY_RUN: '1', RENDER_GIT_COMMIT: 'b0aadf6c01cb2da3a3baefd9c3e2e13442cda81c' }).commit, 'b0aadf6');
+    assert.equal(loadConfig({ DRY_RUN: '1' }).commit, null);
+  });
 });

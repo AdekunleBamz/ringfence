@@ -14,7 +14,7 @@ I built this for Stellar Hacks: Full Orbit (December 2026). It only runs on test
 
 It runs on Stellar testnet with the mock operator, so you can play the attacker yourself. Make a wallet, link the made-up number the app gives you, turn Ringfence on, then press **Swap my SIM** and try to send money. You need a browser that can make passkeys: a phone works best, or Chrome on a computer.
 
-The oracle sits on a free Render server that sleeps when nobody is using it. If the badge at the top says "Waking the oracle…", give it a minute. The server also forgets linked numbers when it restarts. If the app asks you to link your phone again, enter the same number and it reconnects without a new transaction.
+The oracle sits on a free Render server that sleeps when nobody is using it. If the badge at the top says "Waking the oracle…", give it a minute. The server also forgets linked numbers when it restarts. If the app asks you to link your phone again, enter the same number and it reconnects without a new transaction. The oracle's [`/health`](https://ringfence-oracle.onrender.com/health) shows which commit it's running.
 
 ## Why I built it
 
@@ -192,7 +192,7 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 - The policy does its own signer check. In OpenZeppelin smart accounts, once a rule has a policy, the policy decides which signers are needed ([stellar-contracts#975](https://github.com/OpenZeppelin/stellar-contracts/issues/975)). Ringfence never authorizes anything unless at least one signer from the rule has signed.
 - You can't sneak around it with `execute`. Calls made through the account's `execute` are judged by what they actually call, and allowances are counted per token per UTC day, so splitting a payment into smaller ones doesn't help.
 - Your passkey is the only key in the browser. Fees go through a small relay on the oracle, which only pays for deploying a Ringfence wallet and for calls the wallet itself signed, with a fee cap and a rate limit.
-- Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake.
+- Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake. The oracle's `/whoami` shows the address you're counted as.
 - Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out, so it can't be used to look up which wallet a number belongs to.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 

@@ -52,6 +52,7 @@ const server = createOracleServer({
   otp: new OtpBook(),
   pepper: cfg.pepper,
   clientIp: cfg.clientIp,
+  commit: cfg.commit,
   mode: cfg.carrier.mode,
   mockCamaraUrl,
   webhookToken: cfg.webhookToken,
