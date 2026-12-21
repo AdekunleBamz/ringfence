@@ -322,9 +322,13 @@ $ LINK_CODES=twilio-verify npm run code:check -- +23480…
 
 So a real provider refused the wrong code and the reused one, not only the oracle. Twilio took up to 12.6 seconds to answer, so the oracle gives it 20. My first try gave up at 8, a tenth of a second too soon.
 
+The live demo can send real texts too: set `LINK_CODES=twilio-verify` and the three `TWILIO_*` values on the oracle's Render service. Made-up +999 numbers still get their code on screen from the bundled operator, and a real number gets a real text. The oracle's `/health` then says `"codes": "twilio-verify"`. On a trial, Twilio only texts numbers verified on the account, so another real number is refused with that reason.
+
 ### Waiting codes through restarts
 
 Set `CODE_STORE_URL` and waiting codes live in Redis. The oracle speaks the Redis protocol itself (`oracle/src/redis.ts`), so there's nothing extra to install, and `rediss://` URLs use TLS. `npm run test:oracle` runs the store tests against a stand-in Redis. With `REDIS_TEST_URL=redis://127.0.0.1:6379` set, it runs them against a real one too.
+
+On Render, a free Key Value instance in the oracle's region does the job: copy its internal URL (`redis://red-…:6379`) into `CODE_STORE_URL` on the oracle's service. The free instance keeps data only in memory, so restarting the Key Value itself clears it, but the oracle's own restarts, each time the free web service sleeps, no longer do. `/health` says `"codeStore": "redis"` when it's on.
 
 This is what a restart looks like with and without it. The bundled operator ran as its own process here, so only the oracle restarted (redis-server 7.0.15, `DRY_RUN=1`):
 
