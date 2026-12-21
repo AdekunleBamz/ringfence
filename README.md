@@ -292,7 +292,7 @@ Providers handle auth differently. You can put a ready token or API key in `CAMA
 Most operators don't sell One Time Password SMS yet, and no CAMARA sandbox I found checks codes for real: GSMA's answers from fixed examples, and neither Telefónica's nor Omantel's sandbox offers the API. So the oracle can also send link codes through Twilio Verify, which makes the code, texts it and checks what the user typed, the way an operator would. SIM Swap still comes from the operator, or the bundled one. A free Twilio trial is enough to try it: it only texts numbers verified on the account, and the number you sign up with is verified already.
 
 1. Sign up at [twilio.com/try-twilio](https://www.twilio.com/try-twilio) with your own phone number.
-2. In the Twilio Console, open Verify, then Services, and create a service. Copy its Service SID (`VA…`).
+2. In the Twilio Console, open Identity, then Verify, then Overview, and click Try out Verify. A trial can't create its own Verify service, but the request shown there has the trial's Service SID in it (`/Services/VA…/`). Copy that. On a paid account, create one under Verify, then Services.
 3. Copy the Account SID (`AC…`) and Auth Token from the Console's home page.
 4. Add them to `oracle/.env` and run `npm run code:check -- <your number>`.
 
@@ -307,7 +307,20 @@ TWILIO_AUTH_TOKEN=...
 # TWILIO_API_KEY_SECRET=...
 ```
 
-Twilio answers a wrong code with `pending`, which the oracle reads as wrong, so the code stays for another try. It deletes a verification once it's approved, expired (after 10 minutes) or out of tries, and answers 404 from then on, which the oracle reads as an expired code. Five wrong tries get 429 with error 60202, read as used up, and five codes to one number within 10 minutes get 60203, read as `TOO_MANY_CODES`. A number Twilio won't text comes back as `NUMBER_REFUSED`, with Twilio's reason in the message. `oracle/test/twilio-verify.test.ts` covers each of these answers, and a whole link through the oracle. I haven't run it against a live Twilio account yet.
+Twilio answers a wrong code with `pending`, which the oracle reads as wrong, so the code stays for another try. It deletes a verification once it's approved, expired (after 10 minutes) or out of tries, and answers 404 from then on, which the oracle reads as an expired code. Five wrong tries get 429 with error 60202, read as used up, and five codes to one number within 10 minutes get 60203, read as `TOO_MANY_CODES`. A number Twilio won't text comes back as `NUMBER_REFUSED`, with Twilio's reason in the message. `oracle/test/twilio-verify.test.ts` covers each of these answers, and a whole link through the oracle.
+
+I ran `code:check` against Twilio Verify on 21 December 2026, on a free trial with my own Nigerian number. The text arrived, and Twilio checked every code itself:
+
+```
+$ LINK_CODES=twilio-verify npm run code:check -- +23480…
+1. Ask Twilio to text a code      ← 201 after 8.1 s    "status": "pending"
+   Type the code from the text: 003318
+2. A wrong code first (003319)    ← 200 after 2.3 s    "status": "pending", "valid": false   → wrong
+3. Now the code itself (003318)   ← 200 after 12.1 s   "status": "approved", "valid": true   → right
+4. The same code once more        ← 404 after 12.6 s   "code": 20404                         → expired
+```
+
+So a real provider refused the wrong code and the reused one, not only the oracle. Twilio took up to 12.6 seconds to answer, so the oracle gives it 20. My first try gave up at 8, a tenth of a second too soon.
 
 ### Waiting codes through restarts
 
