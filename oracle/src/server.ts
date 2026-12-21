@@ -308,7 +308,6 @@ function asHttpError(err: unknown): HttpError {
   return new HttpError(400, 'BAD_REQUEST', err instanceof Error ? err.message : String(err));
 }
 
-/** The caller's address for rate limiting: the first X-Forwarded-For hop behind a proxy like Render's. */
 function accountFrom(body: Record<string, unknown>): string {
   const account = typeof body.account === 'string' ? body.account.trim() : '';
   if (!STELLAR_CONTRACT.test(account)) throw new HttpError(400, 'BAD_ACCOUNT', 'account must be a C... smart account address');
