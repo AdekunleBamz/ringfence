@@ -137,6 +137,7 @@ export class TwilioVerify implements CodeProvider {
     else if (r.status === 403) why = "this account isn't allowed to do that";
     else if (r.status === 404) why = `there is no Verify service at ${this.url}`;
     else if (r.status === 429) why = 'Twilio is limiting how often we call';
+    else if (r.status === 400) why = "Twilio refused one of the oracle's settings";
     else if (r.json === null) why = 'Twilio sent something that is not JSON';
     const answer = r.code ? `${r.code}${r.message ? `: ${r.message}` : ''}` : `status ${r.status}`;
     return new CarrierError(
@@ -152,10 +153,10 @@ export class TwilioVerify implements CodeProvider {
 function refusal(r: TwilioReply): CodeRefused | null {
   switch (r.code) {
     case 60200:
-      return new CodeRefused(
-        'NUMBER_REFUSED',
-        "Twilio won't send a code to this number. Check it, with the country code.",
-      );
+      // Any parameter Twilio didn't like. Only one naming `To` is about the number; another is the oracle's setup.
+      return /\bTo\b/.test(r.message ?? '')
+        ? new CodeRefused('NUMBER_REFUSED', "Twilio won't send a code to this number. Check it, with the country code.")
+        : null;
     case 60203:
       return new CodeRefused('TOO_MANY_CODES', 'Twilio has sent this number too many codes. Try again in 10 minutes.');
     case 60205:

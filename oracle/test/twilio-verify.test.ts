@@ -111,6 +111,14 @@ describe('Twilio Verify', () => {
     assert.equal(await codes.check(ACCOUNT, PHONE, '222222'), 'right');
   });
 
+  it('blames the number for a 60200 only when Twilio names To', async () => {
+    const codes = codesFor(scripted(error(400, 60200, 'Invalid parameter `Channel`: whatsapp')));
+    await assert.rejects(
+      codes.send(ACCOUNT, PHONE),
+      (err: unknown) => err instanceof CarrierError && /refused one of the oracle's settings \(60200/.test(err.message),
+    );
+  });
+
   it('calls a missing Verify service an outage, not a refused number', async () => {
     const codes = codesFor(scripted(error(404, 20404, 'The requested resource was not found')));
     await assert.rejects(
