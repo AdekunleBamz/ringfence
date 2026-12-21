@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { OtpVersion } from './link-codes.ts';
-import { clientKey, type TokenSettings } from './operator-auth.ts';
+import { clientKey, signingAlg, type TokenSettings } from './operator-auth.ts';
 
 export type OracleConfig = {
   port: number;
@@ -164,7 +164,14 @@ function tokenSettings(env: NodeJS.ProcessEnv, headers: Record<string, string>):
   }
   if (method === 'private_key_jwt') {
     if (!pem) throw new Error('CAMARA_CLIENT_KEY or CAMARA_CLIENT_KEY_FILE is missing: private_key_jwt signs with your private key');
-    return { url, clientId, auth: { method, key: clientKey(pem), keyId: env.CAMARA_CLIENT_KEY_ID?.trim() || null } };
+    const key = clientKey(pem);
+    let alg;
+    try {
+      alg = signingAlg(key, env.CAMARA_CLIENT_KEY_ALG?.trim());
+    } catch (err) {
+      throw new Error(`CAMARA_CLIENT_KEY_ALG: ${(err as Error).message}`);
+    }
+    return { url, clientId, auth: { method, key, keyId: env.CAMARA_CLIENT_KEY_ID?.trim() || null, alg } };
   }
   if (method === 'client_secret_basic' || method === 'client_secret_post') {
     if (!secret) throw new Error(`CAMARA_CLIENT_SECRET is missing, and ${method} needs it`);

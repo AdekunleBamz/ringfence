@@ -1,4 +1,5 @@
-import { randomBytes, randomInt, randomUUID, verify, type KeyObject } from 'node:crypto';
+import { constants, randomBytes, randomInt, randomUUID, verify, type KeyObject } from 'node:crypto';
+import type { SigningAlg } from './operator-auth.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { normalizePhone } from './phone.ts';
@@ -55,8 +56,10 @@ export type MockCamaraOptions = {
    * Make the APIs ask for access tokens (OAuth 2.0 client credentials). The
    * client signs in with `secret` (Basic or form fields) or, as CAMARA's
    * security profile asks, a private_key_jwt assertion `publicKey` verifies.
+   * With `alg`, only assertions signed that way count, like a client an
+   * operator registered for one algorithm.
    */
-  auth?: { clientId: string; secret?: string; publicKey?: KeyObject; tokenTtlSecs?: number };
+  auth?: { clientId: string; secret?: string; publicKey?: KeyObject; alg?: SigningAlg; tokenTtlSecs?: number };
 };
 
 /** The scope each API asks for, as the CAMARA specs name them. */
@@ -239,10 +242,16 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
     const [h, p, sig] = jwt.split('.');
     if (!h || !p || !sig) return false;
     try {
-      const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { alg?: string };
+      const { alg } = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { alg?: string };
       const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')) as Record<string, unknown>;
-      const signer = header.alg === 'ES256' ? { key, dsaEncoding: 'ieee-p1363' as const } : key;
-      if (!verify('sha256', Buffer.from(`${h}.${p}`), signer, Buffer.from(sig, 'base64url'))) return false;
+      if (opts.auth?.alg && alg !== opts.auth.alg) return false;
+      // Checked here on its own terms (RFC 7518), not with the client's signing code.
+      let check;
+      if (alg === 'ES256') check = { key, dsaEncoding: 'ieee-p1363' as const };
+      else if (alg === 'PS256') check = { key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 };
+      else if (alg === 'RS256') check = key;
+      else return false;
+      if (!verify('sha256', Buffer.from(`${h}.${p}`), check, Buffer.from(sig, 'base64url'))) return false;
       const exp = Number(claims.exp);
       const iat = Number(claims.iat ?? now());
       const jti = String(claims.jti ?? '');

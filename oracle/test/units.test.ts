@@ -235,6 +235,16 @@ describe('loadConfig', () => {
     const oneLine = camaraOf({ ...oauth, CAMARA_CLIENT_KEY: pem.replace(/\n/g, '\\n'), CAMARA_CLIENT_KEY_ID: 'k1' }).token?.auth;
     assert.equal(oneLine?.method, 'private_key_jwt');
     assert.equal(oneLine?.method === 'private_key_jwt' && oneLine.keyId, 'k1');
+    assert.equal(oneLine?.method === 'private_key_jwt' && oneLine.alg, 'ES256');
+    const keyAlg = (env: NodeJS.ProcessEnv) => {
+      const auth = camaraOf(env).token?.auth;
+      return auth?.method === 'private_key_jwt' ? auth.alg : null;
+    };
+    const rsaPem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    assert.equal(keyAlg({ ...oauth, CAMARA_CLIENT_KEY: rsaPem }), 'RS256');
+    assert.equal(keyAlg({ ...oauth, CAMARA_CLIENT_KEY: rsaPem, CAMARA_CLIENT_KEY_ALG: 'PS256' }), 'PS256');
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_KEY: pem, CAMARA_CLIENT_KEY_ALG: 'PS256' }), /CAMARA_CLIENT_KEY_ALG: PS256 doesn't work with an EC key/);
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_KEY: rsaPem, CAMARA_CLIENT_KEY_ALG: 'HS256' }), /CAMARA_CLIENT_KEY_ALG/);
     const file = join(mkdtempSync(join(tmpdir(), 'ringfence-')), 'client.pem');
     writeFileSync(file, pem);
     assert.equal(camaraOf({ ...oauth, CAMARA_CLIENT_KEY_FILE: file }).token?.auth.method, 'private_key_jwt');

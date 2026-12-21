@@ -1,9 +1,20 @@
-import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, type KeyObject } from 'node:crypto';
+import {
+  constants,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomUUID,
+  sign,
+  type KeyObject,
+} from 'node:crypto';
 import { CarrierError, unreachable } from './carrier.ts';
+
+/** What the oracle signs its client assertions with. */
+export type SigningAlg = 'RS256' | 'PS256' | 'ES256';
 
 /** How the oracle proves who it is to the operator's token endpoint. */
 export type ClientAuth =
-  | { method: 'private_key_jwt'; key: KeyObject; keyId: string | null }
+  | { method: 'private_key_jwt'; key: KeyObject; keyId: string | null; alg?: SigningAlg }
   | { method: 'client_secret_basic' | 'client_secret_post'; secret: string };
 
 export type TokenSettings = { url: string; clientId: string; auth: ClientAuth };
@@ -69,7 +80,10 @@ export class TokenSource {
     };
     if (auth.method === 'private_key_jwt') {
       form.set('client_assertion_type', JWT_BEARER);
-      form.set('client_assertion', clientAssertion(clientId, url, auth.key, auth.keyId, now));
+      form.set(
+        'client_assertion',
+        clientAssertion(clientId, url, auth.key, auth.keyId, signingAlg(auth.key, auth.alg), now),
+      );
     } else if (auth.method === 'client_secret_basic') {
       const pair = `${encodeURIComponent(clientId)}:${encodeURIComponent(auth.secret)}`;
       headers.authorization = `Basic ${Buffer.from(pair).toString('base64')}`;
@@ -127,14 +141,34 @@ function clientAssertion(
   audience: string,
   key: KeyObject,
   keyId: string | null,
+  alg: SigningAlg,
   now: number,
 ): string {
-  const alg = key.asymmetricKeyType === 'ec' ? 'ES256' : 'RS256';
   const header = keyId ? { alg, typ: 'JWT', kid: keyId } : { alg, typ: 'JWT' };
   const claims = { iss: clientId, sub: clientId, aud: audience, jti: randomUUID(), iat: now, exp: now + 60 };
   const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(claims))}`;
-  const signature = sign('sha256', Buffer.from(input), alg === 'ES256' ? { key, dsaEncoding: 'ieee-p1363' } : key);
+  const signature = sign('sha256', Buffer.from(input), signer(key, alg));
   return `${input}.${b64url(signature)}`;
+}
+
+/** How Node signs (or checks) each JWS algorithm. PS256 is RSA-PSS with SHA-256 and a 32-byte salt. */
+export function signer(key: KeyObject, alg: SigningAlg) {
+  if (alg === 'ES256') return { key, dsaEncoding: 'ieee-p1363' as const };
+  if (alg === 'PS256')
+    return { key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_DIGEST };
+  return key;
+}
+
+/**
+ * The algorithm to sign with: ES256 for an EC key, and for an RSA key RS256
+ * unless PS256 is asked for. Some operators only take one of the two, as the
+ * GSMA sandbox's own examples sign with PS256.
+ */
+export function signingAlg(key: KeyObject, wanted?: string | null): SigningAlg {
+  const ec = key.asymmetricKeyType === 'ec';
+  const alg = wanted || (ec ? 'ES256' : 'RS256');
+  if (ec ? alg === 'ES256' : alg === 'RS256' || alg === 'PS256') return alg as SigningAlg;
+  throw new Error(`${alg} doesn't work with ${ec ? 'an EC key: use ES256' : 'an RSA key: use RS256 or PS256'}`);
 }
 
 /** Reads the private key private_key_jwt signs with: RSA of 2048 bits or more (RS256), or EC on P-256 (ES256). */
@@ -155,10 +189,11 @@ export function clientKey(pem: string): KeyObject {
  * The public half of the client's key, as one entry of the JSON Web Key Set an
  * operator fetches from your JWK URL to check the oracle's assertions.
  */
-export function publicJwk(key: KeyObject): Record<string, string> {
+export function publicJwk(key: KeyObject, alg?: SigningAlg): Record<string, string> {
   const exported = (key.type === 'private' ? createPublicKey(key) : key).export({ format: 'jwk' });
   const members = keyMembers(Object.fromEntries(Object.entries(exported).map(([k, v]) => [k, String(v)])));
-  return { ...members, kid: jwkThumbprint(members), use: 'sig', alg: members.kty === 'EC' ? 'ES256' : 'RS256' };
+  // The kid only depends on the key, so switching algorithm keeps it.
+  return { ...members, kid: jwkThumbprint(members), use: 'sig', alg: signingAlg(key, alg) };
 }
 
 /** RFC 7638 thumbprint: a key ID anyone can work out from the public key itself. */

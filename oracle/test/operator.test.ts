@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import { CamaraCarrier, CarrierError } from '../src/carrier.ts';
 import { CodeRefused, OperatorCodes, type OtpVersion } from '../src/link-codes.ts';
 import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
-import { clientKey, jwkThumbprint, publicJwk, TokenSource } from '../src/operator-auth.ts';
+import { clientKey, jwkThumbprint, publicJwk, signingAlg, TokenSource } from '../src/operator-auth.ts';
 import { camara, scripted, type Reply } from './scripted-operator.ts';
 
 const ACCOUNT = `C${'A'.repeat(55)}`;
@@ -348,6 +348,37 @@ describe('operator tokens (OAuth 2.0 client credentials)', () => {
     } finally {
       await operator.close();
     }
+  });
+
+  it('signs with PS256 when asked, which an operator that only takes PS256 needs', async () => {
+    const strict = await startMockCamara({ now, auth: { clientId: CLIENT, publicKey: rsa.publicKey, alg: 'PS256' } });
+    const sign = (alg: 'RS256' | 'PS256') =>
+      new TokenSource(
+        {
+          url: `${strict.url}/oauth/token`,
+          clientId: CLIENT,
+          auth: { method: 'private_key_jwt', key: rsa.privateKey, keyId: 'k', alg },
+        },
+        { now },
+      ).get('sim-swap:retrieve-date');
+    try {
+      await assert.rejects(sign('RS256'), (err: CarrierError) => err.code === 'TOKEN_REFUSED' && err.status === 401);
+      assert.ok(await sign('PS256'));
+    } finally {
+      await strict.close();
+    }
+    // Same key, same kid: only the algorithm the operator is told about changes.
+    assert.equal(publicJwk(rsa.privateKey, 'PS256').alg, 'PS256');
+    assert.equal(publicJwk(rsa.privateKey, 'PS256').kid, publicJwk(rsa.privateKey).kid);
+  });
+
+  it("picks an algorithm the key can sign with, and refuses one it can't", () => {
+    assert.equal(signingAlg(rsa.privateKey), 'RS256');
+    assert.equal(signingAlg(rsa.privateKey, 'PS256'), 'PS256');
+    assert.equal(signingAlg(ec.privateKey), 'ES256');
+    assert.throws(() => signingAlg(ec.privateKey, 'PS256'), /EC key: use ES256/);
+    assert.throws(() => signingAlg(rsa.privateKey, 'ES256'), /RSA key: use RS256 or PS256/);
+    assert.throws(() => signingAlg(rsa.privateKey, 'HS256'), /RS256 or PS256/);
   });
 
   it('only takes RSA keys of 2048 bits or more, or EC keys on P-256', () => {
