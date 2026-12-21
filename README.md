@@ -181,6 +181,8 @@ CAMARA_HEADERS='{"Authorization":"Bearer <token>"}'
 CAMARA_DEVICE_SWAP_PATH=off   # if your operator has no Device Swap API
 ```
 
+To see what an operator says about one number before you wire it in, run `npm run carrier:check -- <number>`. It prints the raw CAMARA answers and what the oracle would write on chain, without touching the chain. With the default mock operator, try `+99999991001` (SIM swapped two hours ago) or `+99999991002` (the operator won't vouch for it).
+
 Providers handle auth differently (API keys, OAuth client credentials, CIBA). You can put a ready token in `CAMARA_HEADERS`, or add an auth step in [`oracle/src/carrier.ts`](oracle/src/carrier.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
 
 ## Security model

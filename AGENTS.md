@@ -17,6 +17,7 @@ npm run dev              # oracle :8787 (+ mock CAMARA operator :8788) and app o
 No secrets are needed beyond what the deploy script generates. `.env` files are git-ignored. Templates are `oracle/.env.example` and `app/.env.example`.
 
 To run the oracle alone without a chain: `cd oracle && DRY_RUN=1 npm start`.
+To ask the carrier about one number without the chain: `npm run carrier:check -- +99999991001`. It uses the oracle's `CARRIER_MODE` and `CAMARA_*` settings, prints the raw CAMARA answers (never the auth headers) and the signals the oracle would report.
 
 ## Live demo hosting
 
