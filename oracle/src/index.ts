@@ -50,13 +50,19 @@ if (cfg.carrier.mode === 'mock') {
   );
   codes = new OperatorCodes({
     url: `${mock.url}/one-time-password-sms/v1`,
+    version: 'v1',
     headers: {},
     timeoutMs: 5_000,
     peek: (phone) => mock.lastCode(phone),
   });
 } else {
   carrier = new CamaraCarrier({ ...cfg.carrier, timeoutMs: 8_000 }, { name: 'camara' });
-  codes = new OperatorCodes({ url: `${cfg.carrier.baseUrl}${cfg.carrier.otpPath}`, headers: cfg.carrier.headers, timeoutMs: 8_000 });
+  codes = new OperatorCodes({
+    url: `${cfg.carrier.baseUrl}${cfg.carrier.otpPath}`,
+    version: 'v1',
+    headers: cfg.carrier.headers,
+    timeoutMs: 8_000,
+  });
 }
 
 const server = createOracleServer({

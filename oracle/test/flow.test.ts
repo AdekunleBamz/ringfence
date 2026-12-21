@@ -10,6 +10,7 @@ import { RateLimiter } from '../src/rate-limit.ts';
 import { MemoryRegistry } from '../src/registry.ts';
 import { createOracleServer } from '../src/server.ts';
 import { LinkStore } from '../src/store.ts';
+import { camara, scripted } from './scripted-operator.ts';
 
 const PEPPER = 'test-pepper-0123456789';
 const ACCOUNT = `C${'A'.repeat(55)}`;
@@ -22,6 +23,12 @@ let mock: MockCamara;
 let server: Server;
 let base: string;
 let registry: MemoryRegistry;
+
+/** Room for every call a test makes; the limits get tests of their own. */
+const roomy = () => ({
+  checks: new RateLimiter(100, 1_000, 60_000),
+  visitors: new RateLimiter(100, 1_000, 60_000),
+});
 
 async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
   const res = await fetch(`${base}${path}`, {
@@ -45,6 +52,7 @@ before(async () => {
     // The same wiring as the live demo: codes go out through the operator's One Time Password SMS API.
     codes: new OperatorCodes({
       url: `${mock.url}/one-time-password-sms/v1`,
+      version: 'v1',
       headers: {},
       timeoutMs: 2_000,
       peek: (phone) => mock.lastCode(phone),
@@ -53,8 +61,7 @@ before(async () => {
     mode: 'mock',
     mockCamaraUrl: mock.url,
     webhookToken: TOKEN,
-    // Room for every call in this file; the limits get their own test below.
-    limits: { checks: new RateLimiter(100, 1_000, 60_000), visitors: new RateLimiter(100, 1_000, 60_000) },
+    limits: roomy(),
     log: () => {},
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -119,6 +126,7 @@ describe('link codes through the operator (CAMARA One Time Password SMS v1)', ()
   const makeCodes = (calls: string[] = []) =>
     new OperatorCodes({
       url: `${mock.url}/one-time-password-sms/v1`,
+      version: 'v1',
       headers: {},
       timeoutMs: 2_000,
       peek: (p) => mock.lastCode(p),
@@ -134,25 +142,27 @@ describe('link codes through the operator (CAMARA One Time Password SMS v1)', ()
     const { devCode } = await codes.send(ACCOUNT, phone);
     assert.equal(devCode, mock.lastCode(phone));
     const code = devCode ?? '';
-    assert.equal(await codes.check(ACCOUNT, phone, code === '000000' ? '111111' : '000000'), false);
-    assert.equal(await codes.check(ACCOUNT, phone, code), true);
-    assert.equal(await codes.check(ACCOUNT, phone, code), true);
+    assert.equal(await codes.check(ACCOUNT, phone, code === '000000' ? '111111' : '000000'), 'wrong');
+    assert.equal(await codes.check(ACCOUNT, phone, code), 'right');
+    assert.equal(await codes.check(ACCOUNT, phone, code), 'right');
     assert.deepEqual(calls, ['send-code', 'validate-code', 'validate-code']);
-    assert.equal(await codes.check(OTHER, phone, code), false, 'bound to the account');
+    assert.equal(await codes.check(OTHER, phone, code), 'expired', 'bound to the account');
     codes.spend(ACCOUNT, phone);
-    assert.equal(await codes.check(ACCOUNT, phone, code), false);
+    assert.equal(await codes.check(ACCOUNT, phone, code), 'expired');
   });
 
   it('gives up on a code the operator has burned after too many wrong tries', async () => {
     const codes = makeCodes();
     const code = (await codes.send(ACCOUNT, phone)).devCode ?? '';
     const wrong = code === '000000' ? '111111' : '000000';
-    for (let i = 0; i < 3; i++) assert.equal(await codes.check(ACCOUNT, phone, wrong), false);
-    assert.equal(await codes.check(ACCOUNT, phone, code), false);
+    // The bundled operator allows three tries, and says VERIFICATION_FAILED on the third wrong one.
+    for (let i = 0; i < 2; i++) assert.equal(await codes.check(ACCOUNT, phone, wrong), 'wrong');
+    assert.equal(await codes.check(ACCOUNT, phone, wrong), 'used-up');
+    assert.equal(await codes.check(ACCOUNT, phone, code), 'expired');
   });
 
   it("reports an operator that can't be reached as a carrier error", async () => {
-    const codes = new OperatorCodes({ url: 'http://127.0.0.1:9/otp', headers: {}, timeoutMs: 500 });
+    const codes = new OperatorCodes({ url: 'http://127.0.0.1:9/otp', version: 'v1', headers: {}, timeoutMs: 500 });
     await assert.rejects(codes.send(ACCOUNT, phone), (err: Error) => err.name === 'CarrierError');
   });
 });
@@ -189,6 +199,7 @@ describe('oracle flow', () => {
     // The code is spent once the link is done.
     const reused = await call('POST', '/link/verify', { account: ACCOUNT, phoneNumber: PHONE, code });
     assert.equal(reused.status, 400);
+    assert.equal(reused.json.error.code, 'CODE_EXPIRED');
   });
 
   it('reconnects a number that is already linked on chain, with no new link', async () => {
@@ -213,11 +224,14 @@ describe('oracle flow', () => {
     }
   });
 
-  it('rejects a wrong code', async () => {
-    await call('POST', '/link/start', { account: OTHER, phoneNumber: PHONE });
-    const bad = await call('POST', '/link/verify', { account: OTHER, phoneNumber: PHONE, code: '12345x' });
-    assert.equal(bad.status, 400);
-    assert.equal(bad.json.error.code, 'BAD_CODE');
+  it('tells a wrong code from one that is used up or gone', async () => {
+    const start = await call('POST', '/link/start', { account: OTHER, phoneNumber: PHONE });
+    const wrong = start.json.devCode === '000000' ? '111111' : '000000';
+    const verify = (code: string) => call('POST', '/link/verify', { account: OTHER, phoneNumber: PHONE, code });
+    const answers = [];
+    for (let i = 0; i < 4; i++) answers.push((await verify(i === 3 ? start.json.devCode : wrong)).json.error.code);
+    // Two wrong tries, the third burns it at the operator, and then even the right code is gone.
+    assert.deepEqual(answers, ['BAD_CODE', 'BAD_CODE', 'CODE_USED_UP', 'CODE_EXPIRED']);
   });
 
   it('runs a fresh check on demand and refuses unknown accounts', async () => {
@@ -289,7 +303,7 @@ describe('oracle rate limits', () => {
       store,
       pepper: PEPPER,
       mode: 'mock',
-      limits: { checks: new RateLimiter(1, 10, 60_000), visitors: new RateLimiter(2, 10, 60_000) },
+      limits: { ...roomy(), checks: new RateLimiter(1, 10, 60_000), visitors: new RateLimiter(2, 10, 60_000) },
       clientIp: { header: 'true-client-ip', trustedProxies: 2 },
       log: () => {},
     });
@@ -321,6 +335,79 @@ describe('oracle rate limits', () => {
       assert.equal(again.json.error.code, 'SLOW_DOWN');
     } finally {
       await new Promise<void>((resolve) => strict.close(() => resolve()));
+    }
+  });
+});
+
+/** An oracle on its own port, for tests that need their own operator or limits. */
+async function startOracle(overrides: Partial<Parameters<typeof createOracleServer>[0]>) {
+  const lines: string[] = [];
+  const oracle = createOracleServer({
+    registry: new MemoryRegistry(),
+    carrier: { name: 'unused', signals: async () => ({ simSwapAt: 0, simWindowSecs: 120 * 86_400, deviceSwapAt: 0, checkedAt: 0 }) },
+    store: new LinkStore(null),
+    pepper: PEPPER,
+    mode: 'camara',
+    limits: roomy(),
+    clientIp: { header: 'true-client-ip', trustedProxies: 0 },
+    log: (line) => lines.push(line),
+    ...overrides,
+  });
+  await new Promise<void>((resolve) => oracle.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(oracle.address() as AddressInfo).port}`;
+  const post = async (path: string, body: unknown, from = '203.0.113.1') => {
+    const res = await fetch(`${url}${path}`, { method: 'POST', headers: { 'true-client-ip': from }, body: JSON.stringify(body) });
+    return { status: res.status, retryAfter: res.headers.get('retry-after'), json: (await res.json()) as Record<string, any> };
+  };
+  const stop = () => new Promise<void>((resolve) => oracle.close(() => resolve()));
+  return { post, stop, lines };
+}
+
+describe('oracle and an operator in trouble', () => {
+  const operatorCodes = (op: ReturnType<typeof scripted>) =>
+    new OperatorCodes({ url: 'https://operator.example/one-time-password-sms/v1', version: 'v1', headers: {}, timeoutMs: 1_000, fetch: op.fetch });
+  const SENT = { status: 200, body: { authenticationId: 'a1b2c3d4-0000-4000-8000-000000000002' } };
+
+  it('says the operator is down instead of calling the code wrong, and the same code works after', async () => {
+    const op = scripted(SENT, camara(503, 'UNAVAILABLE', 'Service Unavailable'), { status: 204 });
+    const oracle = await startOracle({ codes: operatorCodes(op) });
+    try {
+      const link = { account: ACCOUNT, phoneNumber: PHONE };
+      assert.equal((await oracle.post('/link/start', link)).status, 200);
+      const down = await oracle.post('/link/verify', { ...link, code: '482913' });
+      assert.equal(down.status, 502);
+      assert.equal(down.json.error.code, 'CARRIER_UNAVAILABLE');
+      assert.doesNotMatch(down.json.error.message, /x-correlator|operator\.example/, 'details stay in the log');
+      assert.ok(oracle.lines.some((line) => /^\[operator\] UNAVAILABLE \(503\): validate-code: .*x-correlator/.test(line)));
+      assert.ok(oracle.lines.every((line) => !line.includes('482913')), 'the code never reaches the log');
+      const again = await oracle.post('/link/verify', { ...link, code: '482913' });
+      assert.equal(again.status, 200);
+      assert.equal(again.json.linked, false);
+    } finally {
+      await oracle.stop();
+    }
+  });
+
+  it("answers a busy operator, a refused number and the operator's own code limit plainly", async () => {
+    const op = scripted(
+      { ...camara(429, 'TOO_MANY_REQUESTS'), headers: { 'retry-after': '20' } },
+      camara(403, 'ONE_TIME_PASSWORD_SMS.PHONE_NUMBER_BLOCKED'),
+      camara(403, 'ONE_TIME_PASSWORD_SMS.MAX_OTP_CODES_EXCEEDED'),
+      camara(404, 'NOT_FOUND'),
+    );
+    const oracle = await startOracle({ codes: operatorCodes(op) });
+    try {
+      const start = () => oracle.post('/link/start', { account: ACCOUNT, phoneNumber: PHONE });
+      const busy = await start();
+      assert.deepEqual([busy.status, busy.json.error.code, busy.retryAfter], [503, 'OPERATOR_BUSY', '20']);
+      const blocked = await start();
+      assert.deepEqual([blocked.status, blocked.json.error.code], [422, 'NUMBER_REFUSED']);
+      const flooded = await start();
+      assert.deepEqual([flooded.status, flooded.json.error.code], [429, 'TOO_MANY_CODES']);
+      const unknown = await start();
+      assert.deepEqual([unknown.status, unknown.json.error.code], [422, 'NUMBER_UNKNOWN']);
+    } finally {
+      await oracle.stop();
     }
   });
 });

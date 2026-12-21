@@ -4,7 +4,7 @@ import type { Carrier } from './carrier.ts';
 import { CarrierError } from './carrier.ts';
 import { parseSwapEvent } from './cloudevents.ts';
 import { clientAddress, type ClientAddressRule } from './client-address.ts';
-import { LocalCodes, type LinkCodes } from './link-codes.ts';
+import { CodeRefused, LocalCodes, type CodeCheck, type LinkCodes } from './link-codes.ts';
 import { OtpBook } from './otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
 import { RateLimiter } from './rate-limit.ts';
@@ -71,13 +71,23 @@ export type FeeRelayLike = {
 class HttpError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Sent as Retry-After, in seconds. */
+  readonly retryAfterSecs: number | null;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfterSecs: number | null = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryAfterSecs = retryAfterSecs;
   }
 }
+
+/** What /link/verify says about a code that isn't right. */
+const CODE_ANSWERS: Record<Exclude<CodeCheck, 'right'>, [string, string]> = {
+  wrong: ['BAD_CODE', 'That code is wrong. Check it and try again.'],
+  expired: ['CODE_EXPIRED', 'No code is waiting for this number, or it has expired. Ask for a new one.'],
+  'used-up': ['CODE_USED_UP', 'Too many wrong tries for this code. Ask for a new one.'],
+};
 
 const STELLAR_CONTRACT = /^C[A-Z2-7]{55}$/;
 const LINK_CODE = /^[A-Za-z0-9]{4,10}$/;
@@ -92,13 +102,23 @@ export function createOracleServer(deps: OracleDeps): Server {
   const caller = (req: IncomingMessage) => clientAddress(req, deps.clientIp);
   const codes = deps.codes ?? new LocalCodes(new OtpBook(), { showCode: deps.mode === 'mock' });
 
-  /** Operator trouble while sending or checking a code is a 502, not the caller's fault. */
+  /**
+   * Trouble at the operator while sending or checking a code. A number the
+   * operator won't text is the user's to fix. Anything else is the operator's
+   * problem, never a wrong code: the details go to the log, and the user is
+   * told to try again.
+   */
   async function viaOperator<T>(task: () => Promise<T>): Promise<T> {
     try {
       return await task();
     } catch (err) {
-      if (err instanceof CarrierError) throw new HttpError(502, 'CARRIER_UNAVAILABLE', err.message);
-      throw err;
+      if (err instanceof CodeRefused) throw new HttpError(err.code === 'TOO_MANY_CODES' ? 429 : 422, err.code, err.message);
+      if (!(err instanceof CarrierError)) throw err;
+      log(`[operator] ${err.code} (${err.status}): ${err.message}`);
+      if (err.status === 429) {
+        throw new HttpError(503, 'OPERATOR_BUSY', 'The mobile operator is busy. Try again in a minute.', err.retryAfterSecs ?? 60);
+      }
+      throw new HttpError(502, 'CARRIER_UNAVAILABLE', "The mobile operator didn't answer. Try again in a minute.");
     }
   }
 
@@ -212,9 +232,8 @@ export function createOracleServer(deps: OracleDeps): Server {
       const code = typeof body.code === 'string' ? body.code.trim() : '';
       // Operators pick the format, but a code is 4 to 10 letters or digits. Anything else never reaches them.
       if (!LINK_CODE.test(code)) throw new HttpError(400, 'BAD_CODE', 'A code is 4 to 10 letters or digits');
-      if (!(await viaOperator(() => codes.check(account, phone, code)))) {
-        throw new HttpError(400, 'BAD_CODE', 'That code is wrong or expired');
-      }
+      const result = await viaOperator(() => codes.check(account, phone, code));
+      if (result !== 'right') throw new HttpError(400, ...CODE_ANSWERS[result]);
       const hash = phoneHash(phone, deps.pepper);
       if ((await deps.registry.phoneOf(account)) !== hash) {
         return { linked: false, phoneHash: hash };
@@ -317,7 +336,7 @@ export function createOracleServer(deps: OracleDeps): Server {
         url.pathname === '/relay'
           ? { success: false, code: e.code, message: e.message }
           : { error: { code: e.code, message: e.message } };
-      send(res, e.status, payload);
+      send(res, e.status, payload, e.retryAfterSecs);
     }
   });
 }
@@ -371,8 +390,10 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
-function send(res: ServerResponse, status: number, payload: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json' });
+function send(res: ServerResponse, status: number, payload: unknown, retryAfterSecs: number | null = null) {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (retryAfterSecs) headers['retry-after'] = String(retryAfterSecs);
+  res.writeHead(status, headers);
   res.end(JSON.stringify(payload));
 }
 
