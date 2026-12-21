@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { CamaraCarrier } from './carrier.ts';
+import { openCodeStore } from './code-store.ts';
 import { loadConfig } from './config.ts';
-import { OperatorCodes, type LinkCodes } from './link-codes.ts';
+import { CamaraOtp, ProviderCodes, codeHashKey, type CodeProvider } from './link-codes.ts';
 import { startMockCamara } from './mock-camara.ts';
 import { TokenSource } from './operator-auth.ts';
 import { MemoryRegistry, type Registry } from './registry.ts';
 import { createOracleServer, type FeeRelayLike } from './server.ts';
 import { LinkStore } from './store.ts';
+import { TwilioVerify } from './twilio-verify.ts';
 
 try {
   process.loadEnvFile('.env');
@@ -39,9 +41,11 @@ const webhookToken = cfg.webhookToken ?? randomBytes(24).toString('hex');
 
 let mockCamaraUrl: string | null = null;
 let carrier: CamaraCarrier;
-// Link codes go out through the operator's One Time Password SMS API, the bundled one included.
-let codes: LinkCodes;
-let codesLine: string;
+// Link codes go out through the operator's One Time Password SMS API, the bundled one included,
+// unless LINK_CODES picks Twilio Verify.
+let operatorCodes: CodeProvider;
+let operatorLine: string;
+let peek: ((phone: string) => string | null) | undefined;
 let authLine = 'none (the bundled operator)';
 if (cfg.carrier.mode === 'mock') {
   const mock = await startMockCamara({ port: cfg.carrier.mockPort });
@@ -51,14 +55,9 @@ if (cfg.carrier.mode === 'mock') {
     { baseUrl: mock.url, simSwapPath: '/sim-swap/v1', deviceSwapPath: '/device-swap/v1', headers: {}, timeoutMs: 5_000 },
     { name: 'mock-camara' },
   );
-  codes = new OperatorCodes({
-    url: `${mock.url}/one-time-password-sms/v1`,
-    version: 'v1',
-    headers: {},
-    timeoutMs: 5_000,
-    peek: (phone) => mock.lastCode(phone),
-  });
-  codesLine = 'One Time Password SMS v1 on the bundled operator';
+  operatorCodes = new CamaraOtp({ url: `${mock.url}/one-time-password-sms/v1`, version: 'v1', headers: {}, timeoutMs: 5_000 });
+  operatorLine = 'One Time Password SMS v1 on the bundled operator';
+  peek = (phone) => mock.lastCode(phone);
 } else {
   const c = cfg.carrier;
   const token = c.token ? new TokenSource(c.token) : null;
@@ -67,10 +66,22 @@ if (cfg.carrier.mode === 'mock') {
     { name: 'camara' },
   );
   const url = `${c.baseUrl}${c.otpPath}`;
-  codes = new OperatorCodes({ url, version: c.otpVersion, headers: c.headers, token, scope: c.scopes.otp, timeoutMs: 8_000 });
-  codesLine = `One Time Password SMS ${c.otpVersion} at ${url}`;
+  operatorCodes = new CamaraOtp({ url, version: c.otpVersion, headers: c.headers, token, scope: c.scopes.otp, timeoutMs: 8_000 });
+  operatorLine = `One Time Password SMS ${c.otpVersion} at ${url}`;
   authLine = token ? `tokens from ${token.url} (${token.method})` : Object.keys(c.headers).length ? 'CAMARA_HEADERS' : 'none';
 }
+
+// Pending codes are keyed by hashes made with PHONE_PEPPER, so every oracle sharing a store reads the same keys.
+const pending = { store: openCodeStore(cfg.codeStoreUrl), hashKey: codeHashKey(cfg.pepper) };
+const lc = cfg.linkCodes;
+const codes =
+  lc.via === 'twilio-verify'
+    ? new ProviderCodes(
+        new TwilioVerify({ serviceSid: lc.serviceSid, username: lc.username, password: lc.password, timeoutMs: 8_000 }),
+        pending,
+      )
+    : new ProviderCodes(operatorCodes, { ...pending, peek });
+const codesLine = `${lc.via === 'twilio-verify' ? `Twilio Verify, service ${lc.serviceSid}` : operatorLine}; waiting codes ${codes.where}`;
 
 const server = createOracleServer({
   registry,

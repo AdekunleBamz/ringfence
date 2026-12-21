@@ -22,6 +22,18 @@ export type OracleConfig = {
   clientIp: { header: string | null; trustedProxies: number };
   /** Fee relay for the web app (POST /relay). Null when FEE_PAYER_SECRET isn't set, or in a dry run. */
   relay: { feePayerSecret: string; accountWasmHash: string; maxFeeStroops: bigint } | null;
+  /**
+   * Where pending link codes wait (CODE_STORE_URL): null keeps them in memory,
+   * a redis:// or rediss:// URL keeps them in Redis, shared by every oracle that
+   * uses it and kept through restarts.
+   */
+  codeStoreUrl: string | null;
+  /**
+   * Who texts and checks link codes (LINK_CODES): the operator, through CAMARA
+   * One Time Password SMS (the bundled one in mock mode), or Twilio Verify for
+   * numbers whose operator doesn't offer it.
+   */
+  linkCodes: { via: 'operator' } | { via: 'twilio-verify'; serviceSid: string; username: string; password: string };
   carrier:
     | { mode: 'mock'; mockPort: number }
     | {
@@ -124,8 +136,44 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
       dryRun || !feePayerSecret
         ? null
         : { feePayerSecret, accountWasmHash, maxFeeStroops: maxFee ? BigInt(maxFee) : RELAY_MAX_FEE_STROOPS },
+    codeStoreUrl: codeStoreUrl(env),
+    linkCodes: linkCodes(env),
     carrier,
   };
+}
+
+function codeStoreUrl(env: NodeJS.ProcessEnv): string | null {
+  const url = env.CODE_STORE_URL?.trim();
+  if (!url) return null;
+  if (!/^rediss?:\/\/[^/]/.test(url)) throw new Error('CODE_STORE_URL must be a redis:// or rediss:// URL');
+  return url;
+}
+
+/** LINK_CODES and, for Twilio Verify, the service and the credentials to call it with. */
+function linkCodes(env: NodeJS.ProcessEnv): OracleConfig['linkCodes'] {
+  const via = env.LINK_CODES?.trim() || 'operator';
+  if (via === 'operator') return { via };
+  if (via !== 'twilio-verify') throw new Error('LINK_CODES must be operator or twilio-verify');
+  const serviceSid = env.TWILIO_VERIFY_SERVICE_SID?.trim() ?? '';
+  if (!/^VA[0-9a-fA-F]{32}$/.test(serviceSid)) {
+    throw new Error('TWILIO_VERIFY_SERVICE_SID must be the Verify service SID: VA and 32 more letters and digits');
+  }
+  // An API key is Twilio's advice for servers. The account SID and auth token work too.
+  const keySid = env.TWILIO_API_KEY_SID?.trim();
+  if (keySid) {
+    if (!/^SK[0-9a-fA-F]{32}$/.test(keySid)) throw new Error('TWILIO_API_KEY_SID must start with SK');
+    const secret = env.TWILIO_API_KEY_SECRET?.trim();
+    if (!secret) throw new Error('TWILIO_API_KEY_SID needs TWILIO_API_KEY_SECRET');
+    return { via, serviceSid, username: keySid, password: secret };
+  }
+  const accountSid = env.TWILIO_ACCOUNT_SID?.trim() ?? '';
+  const authToken = env.TWILIO_AUTH_TOKEN?.trim();
+  if (!/^AC[0-9a-fA-F]{32}$/.test(accountSid) || !authToken) {
+    throw new Error(
+      'LINK_CODES=twilio-verify needs TWILIO_ACCOUNT_SID (AC…) and TWILIO_AUTH_TOKEN, or TWILIO_API_KEY_SID and TWILIO_API_KEY_SECRET',
+    );
+  }
+  return { via, serviceSid, username: accountSid, password: authToken };
 }
 
 /**
