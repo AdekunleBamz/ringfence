@@ -71,7 +71,12 @@ export function verdict(now: number, status: CarrierStatus | null, s: GuardSetti
       detail: 'Small payments go through. Larger ones run a fresh carrier check first.',
     };
   }
-  return { state: 'clear', title: 'Clear', detail: 'No SIM or device swap reported. Everything goes through.' };
+  // A swap older than its cooldown is still a swap the carrier reported, so don't say there was none.
+  const detail =
+    status.simSwapAt > 0 || status.deviceSwapAt > 0
+      ? 'No swap inside the cooldowns. Everything goes through.'
+      : 'No SIM or device swap reported. Everything goes through.';
+  return { state: 'clear', title: 'Clear', detail };
 }
 
 /** Contract error codes (RingfenceError and RegistryError) in words the user can act on. */

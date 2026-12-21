@@ -14,6 +14,12 @@ describe('verdict', () => {
     assert.equal(verdict(NOW, clean, DEFAULT_GUARD).state, 'clear');
   });
 
+  it("doesn't say no swap was reported when an old one was", () => {
+    const old = { ...clean, simSwapAt: NOW - 5 * 86_400, simWindowSecs: 315_360_000 };
+    assert.equal(verdict(NOW, old, DEFAULT_GUARD).detail, 'No swap inside the cooldowns. Everything goes through.');
+    assert.equal(verdict(NOW, clean, DEFAULT_GUARD).detail, 'No SIM or device swap reported. Everything goes through.');
+  });
+
   it('goes stale after the max age', () => {
     assert.equal(verdict(NOW, { ...clean, checkedAt: NOW - 11 * 60 }, DEFAULT_GUARD).state, 'stale');
   });
