@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { CamaraCarrier } from './carrier.ts';
 import { openCodeStore } from './code-store.ts';
 import { loadConfig } from './config.ts';
-import { CamaraOtp, ProviderCodes, codeHashKey, type CodeProvider } from './link-codes.ts';
+import { CamaraOtp, ProviderCodes, SplitCodes, codeHashKey, type CodeProvider } from './link-codes.ts';
 import { startMockCamara } from './mock-camara.ts';
 import { TokenSource } from './operator-auth.ts';
 import { MemoryRegistry, type Registry } from './registry.ts';
@@ -74,7 +74,8 @@ if (cfg.carrier.mode === 'mock') {
 // Pending codes are keyed by hashes made with PHONE_PEPPER, so every oracle sharing a store reads the same keys.
 const pending = { store: openCodeStore(cfg.codeStoreUrl), hashKey: codeHashKey(cfg.pepper) };
 const lc = cfg.linkCodes;
-const codes =
+const operator = new ProviderCodes(operatorCodes, { ...pending, peek });
+const twilio =
   lc.via === 'twilio-verify'
     ? new ProviderCodes(
         new TwilioVerify({
@@ -85,8 +86,13 @@ const codes =
         }),
         pending,
       )
-    : new ProviderCodes(operatorCodes, { ...pending, peek });
-const codesLine = `${lc.via === 'twilio-verify' ? `Twilio Verify, service ${lc.serviceSid}` : operatorLine}; waiting codes ${codes.where}`;
+    : null;
+// In mock mode, made-up +999 numbers stay with the bundled operator, so anyone can still run the demo.
+const codes = !twilio ? operator : cfg.carrier.mode === 'mock' ? new SplitCodes(operator, twilio) : twilio;
+const codesLine =
+  lc.via === 'twilio-verify'
+    ? `Twilio Verify, service ${lc.serviceSid}${cfg.carrier.mode === 'mock' ? ', for real numbers (+999 demo numbers stay on the bundled operator)' : ''}; waiting codes ${operator.where}`
+    : `${operatorLine}; waiting codes ${operator.where}`;
 
 const server = createOracleServer({
   registry,
@@ -96,6 +102,7 @@ const server = createOracleServer({
   pepper: cfg.pepper,
   clientIp: cfg.clientIp,
   commit: cfg.commit,
+  codesInfo: { codes: lc.via, codeStore: cfg.codeStoreUrl ? 'redis' : 'memory' },
   mode: cfg.carrier.mode,
   mockCamaraUrl,
   webhookToken,
