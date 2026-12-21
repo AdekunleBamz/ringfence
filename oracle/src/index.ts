@@ -8,7 +8,7 @@ import { TokenSource } from './operator-auth.ts';
 import { MemoryRegistry, type Registry } from './registry.ts';
 import { createOracleServer, type FeeRelayLike } from './server.ts';
 import { LinkStore } from './store.ts';
-import { TwilioVerify } from './twilio-verify.ts';
+import { TWILIO_TIMEOUT_MS, TwilioVerify } from './twilio-verify.ts';
 
 try {
   process.loadEnvFile('.env');
@@ -77,7 +77,12 @@ const lc = cfg.linkCodes;
 const codes =
   lc.via === 'twilio-verify'
     ? new ProviderCodes(
-        new TwilioVerify({ serviceSid: lc.serviceSid, username: lc.username, password: lc.password, timeoutMs: 8_000 }),
+        new TwilioVerify({
+          serviceSid: lc.serviceSid,
+          username: lc.username,
+          password: lc.password,
+          timeoutMs: TWILIO_TIMEOUT_MS,
+        }),
         pending,
       )
     : new ProviderCodes(operatorCodes, { ...pending, peek });

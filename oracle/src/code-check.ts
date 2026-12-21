@@ -19,7 +19,7 @@ import { CamaraOtp, CodeRefused, ProviderCodes, type CodeCheck, type CodeProvide
 import { startMockCamara } from './mock-camara.ts';
 import { TokenSource } from './operator-auth.ts';
 import { normalizePhone } from './phone.ts';
-import { TwilioVerify } from './twilio-verify.ts';
+import { TWILIO_TIMEOUT_MS, TwilioVerify } from './twilio-verify.ts';
 
 try {
   process.loadEnvFile('.env');
@@ -60,7 +60,7 @@ let who: string;
 let peek: ((p: string) => string | null) | undefined;
 if (cfg.linkCodes.via === 'twilio-verify') {
   const lc = cfg.linkCodes;
-  provider = new TwilioVerify({ ...lc, timeoutMs: 8_000, fetch: loggingFetch });
+  provider = new TwilioVerify({ ...lc, timeoutMs: TWILIO_TIMEOUT_MS, fetch: loggingFetch });
   who = 'Twilio';
   console.log(`Codes: Twilio Verify, service ${lc.serviceSid}`);
 } else if (cfg.carrier.mode === 'mock') {

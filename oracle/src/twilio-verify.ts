@@ -24,6 +24,9 @@ type TwilioReply = {
 
 const VERIFICATION_SID = /^VE[0-9a-fA-F]{32}$/;
 
+/** How long to wait for Twilio. Starting a verification for a Nigerian number once took it more than 8 seconds. */
+export const TWILIO_TIMEOUT_MS = 20_000;
+
 /**
  * Link codes through Twilio Verify, for numbers whose operator doesn't offer
  * CAMARA One Time Password SMS. Twilio makes the code, texts it and checks
