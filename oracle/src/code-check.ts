@@ -1,22 +1,25 @@
 /**
- * Has the operator text a link code to one number, then checks it the way the
- * oracle does, and prints every request and answer. Nothing goes on chain and
- * nothing is stored. It uses the oracle's carrier settings (CARRIER_MODE and
- * CAMARA_* from oracle/.env or the shell). In mock mode it starts the bundled
- * operator and reads the code from it; otherwise it asks you for the code.
+ * Has a link code texted to one number, then checks it the way the oracle
+ * does, and prints every request and answer. Nothing goes on chain and
+ * nothing is stored. It uses the oracle's settings from oracle/.env or the
+ * shell: LINK_CODES=twilio-verify sends through Twilio Verify, otherwise the
+ * operator's One Time Password SMS API (CARRIER_MODE and CAMARA_*). In mock
+ * mode it starts the bundled operator and reads the code from it; otherwise
+ * it asks you for the code.
  *
  *   npm run code:check -- +99999991234
  *
- * It tries a wrong code first, then yours, then asks the operator about yours
+ * It tries a wrong code first, then yours, then asks the provider about yours
  * once more, to show the three answers the oracle has to read.
  */
 import { createInterface } from 'node:readline/promises';
-import { CarrierError, operatorPost } from './carrier.ts';
+import { CarrierError } from './carrier.ts';
 import { loadConfig } from './config.ts';
-import { CodeRefused, OperatorCodes, type CodeCheck } from './link-codes.ts';
+import { CamaraOtp, CodeRefused, ProviderCodes, type CodeCheck, type CodeProvider } from './link-codes.ts';
 import { startMockCamara } from './mock-camara.ts';
 import { TokenSource } from './operator-auth.ts';
 import { normalizePhone } from './phone.ts';
+import { TwilioVerify } from './twilio-verify.ts';
 
 try {
   process.loadEnvFile('.env');
@@ -33,15 +36,12 @@ const phone = normalizePhone(arg);
 // Codes are kept per wallet and number. This stands in for a wallet; nothing is linked.
 const account = 'code-check';
 
-let authenticationId = '';
 // Prints each request and answer. Headers stay out, since they hold the provider's credentials.
 const loggingFetch: typeof fetch = async (input, init) => {
   console.log(`→ POST ${String(input)} ${typeof init?.body === 'string' ? init.body : ''}`);
   const res = await fetch(input, init);
   const text = await res.clone().text();
   console.log(`← ${res.status} ${text.slice(0, 600)}`);
-  const id = /"authenticationId"\s*:\s*"([^"]+)"/.exec(text)?.[1];
-  if (id && String(input).endsWith('/send-code')) authenticationId = id;
   return res;
 };
 
@@ -54,30 +54,58 @@ const MEANING: Record<CodeCheck, string> = {
 
 const cfg = loadConfig({ ...process.env, DRY_RUN: '1' });
 let stopMock = async () => {};
-let codes: OperatorCodes;
-let url: string;
-let request: Parameters<typeof operatorPost>[2];
-let peek: ((p: string) => string | null) | null = null;
-if (cfg.carrier.mode === 'mock') {
+let provider: CodeProvider;
+// Who texts the code, for the printout.
+let who: string;
+let peek: ((p: string) => string | null) | undefined;
+if (cfg.linkCodes.via === 'twilio-verify') {
+  const lc = cfg.linkCodes;
+  provider = new TwilioVerify({ ...lc, timeoutMs: 8_000, fetch: loggingFetch });
+  who = 'Twilio';
+  console.log(`Codes: Twilio Verify, service ${lc.serviceSid}`);
+} else if (cfg.carrier.mode === 'mock') {
   const mock = await startMockCamara({ port: 0 });
   stopMock = () => mock.close();
-  url = `${mock.url}/one-time-password-sms/v1`;
   peek = (p) => mock.lastCode(p);
-  request = { headers: {}, timeoutMs: 5_000, fetch: loggingFetch };
-  codes = new OperatorCodes({ url, version: 'v1', ...request });
-  console.log('Operator: the bundled mock (set CARRIER_MODE=camara for a real one)');
+  provider = new CamaraOtp({
+    url: `${mock.url}/one-time-password-sms/v1`,
+    version: 'v1',
+    headers: {},
+    timeoutMs: 5_000,
+    fetch: loggingFetch,
+  });
+  who = 'the operator';
+  console.log('Operator: the bundled mock (set CARRIER_MODE=camara for a real one, or LINK_CODES=twilio-verify)');
 } else {
   const c = cfg.carrier;
   // The token request isn't printed: it carries the client's credentials.
   const token = c.token ? new TokenSource(c.token) : null;
-  url = `${c.baseUrl}${c.otpPath}`;
-  request = { headers: c.headers, token, scope: c.scopes.otp, timeoutMs: 8_000, fetch: loggingFetch };
-  codes = new OperatorCodes({ url, version: c.otpVersion, ...request });
+  const url = `${c.baseUrl}${c.otpPath}`;
+  provider = new CamaraOtp({
+    url,
+    version: c.otpVersion,
+    headers: c.headers,
+    token,
+    scope: c.scopes.otp,
+    timeoutMs: 8_000,
+    fetch: loggingFetch,
+  });
+  who = 'the operator';
   console.log(`Operator: One Time Password SMS ${c.otpVersion} at ${url}${token ? ` (tokens from ${token.url})` : ''}`);
 }
 
+// Keeps the provider's id for the code, for step 4.
+let codeId = '';
+const codes = new ProviderCodes(
+  {
+    send: async (p) => (codeId = await provider.send(p)),
+    validate: (id, p, code) => provider.validate(id, p, code),
+  },
+  { peek },
+);
+
 try {
-  console.log('\n1. Ask the operator to text a code');
+  console.log(`\n1. Ask ${who} to text a code`);
   await codes.send(account, phone);
   let code = peek?.(phone) ?? '';
   if (code) {
@@ -93,12 +121,10 @@ try {
   const typo = code.slice(0, -1) + (/\d/.test(last) ? String((Number(last) + 1) % 10) : last === 'A' ? 'B' : 'A');
   console.log(`\n2. A wrong code first (${typo}), as a typo would be`);
   const typoResult = await codes.check(account, phone, typo);
-  // A real operator says INVALID_OTP here. Some sandboxes answer every code with 204.
+  // A real operator says INVALID_OTP here, and Twilio says "pending". Some sandboxes answer every code with 204.
   const takesAnything = typoResult === 'right';
   if (takesAnything) {
-    console.log(
-      "   → the operator accepted a wrong code, so it doesn't really check codes (a real one says INVALID_OTP)",
-    );
+    console.log(`   → ${who} accepted a wrong code, so it doesn't really check codes`);
     console.log(
       '\n3. Skipped: the oracle now holds the typo as the accepted code, so trying the real one shows nothing new',
     );
@@ -108,17 +134,17 @@ try {
     console.log(`   → ${MEANING[await codes.check(account, phone, code)]}`);
   }
 
-  console.log('\n4. The same code once more, straight to the operator');
-  if (authenticationId) {
-    const again = await operatorPost(`${url}/validate-code`, { authenticationId, code }, request);
-    const answer = `${again.status}${again.code ? ` ${again.code}` : ''}`;
-    const spent = again.ok ? 'the operator accepted it twice' : 'an operator code only validates once';
-    console.log(`   → ${answer}: ${spent}. The oracle's second confirm uses its own keyed hash instead.`);
+  console.log(`\n4. The same code once more, straight to ${who}`);
+  if (codeId) {
+    const again = await provider.validate(codeId, phone, code);
+    const spent = again === 'right' ? `${who} accepted it twice` : 'a code only validates once';
+    console.log(`   → ${again}: ${spent}. The oracle's second confirm uses its own keyed hash instead.`);
   }
 } catch (err) {
-  if (err instanceof CodeRefused) console.log(`\nThe operator won't text this number: ${err.code}. ${err.message}`);
+  const Who = who[0].toUpperCase() + who.slice(1);
+  if (err instanceof CodeRefused) console.log(`\n${Who} won't text this number: ${err.code}. ${err.message}`);
   else if (err instanceof CarrierError)
-    console.log(`\nThe operator couldn't help: ${err.code} (${err.status}). ${err.message}`);
+    console.log(`\n${Who} couldn't help: ${err.code} (${err.status}). ${err.message}`);
   else throw err;
   process.exitCode = 1;
 } finally {
