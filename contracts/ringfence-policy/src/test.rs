@@ -3,7 +3,7 @@ extern crate std;
 use super::*;
 use carrier_registry::{CarrierRegistry, CarrierRegistryClient};
 use soroban_sdk::{
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, Ledger},
     vec, Address, BytesN, Env, IntoVal, String,
 };
 use stellar_accounts::smart_account::ContextRuleType;
@@ -246,4 +246,52 @@ fn uninstalled_rule_is_refused() {
     s.policy.uninstall(&s.rule, &s.account);
     assert_eq!(enforce(&s, &transfer(&s, XLM)), refused(RingfenceError::NotInstalled));
     assert_eq!(s.policy.params(&s.account, &0), None);
+}
+
+// The tests above approve every signature (mock_all_auths). These check what
+// the policy actually asks for.
+
+#[test]
+fn the_policy_asks_for_the_accounts_own_authorization_and_nothing_else() {
+    let s = setup(Mode::Guard);
+    let ctx = transfer(&s, XLM);
+    s.policy.enforce(&ctx, &s.signers, &s.rule, &s.account);
+    let args: Vec<soroban_sdk::Val> =
+        (ctx.clone(), s.signers.clone(), s.rule.clone(), s.account.clone()).into_val(&s.env);
+    assert_eq!(
+        s.env.auths(),
+        std::vec![(
+            s.account.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((s.policy.address.clone(), symbol_short!("enforce"), args)),
+                sub_invocations: std::vec![],
+            }
+        )]
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn nobody_else_can_run_the_policy_for_an_account() {
+    let s = setup(Mode::Guard);
+    // Stop approving signatures: from here on the account hasn't signed anything.
+    s.env.set_auths(&[]);
+    s.policy.enforce(&transfer(&s, XLM), &s.signers, &s.rule, &s.account);
+}
+
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn nobody_else_can_install_ringfence_for_an_account() {
+    let s = setup(Mode::Guard);
+    let other_rule = ContextRule { id: 1, ..s.rule.clone() };
+    s.env.set_auths(&[]);
+    s.policy.install(&params(&s.registry.address, Mode::Guard), &other_rule, &s.account);
+}
+
+#[test]
+#[should_panic(expected = "Error(Auth, InvalidAction)")]
+fn nobody_else_can_remove_ringfence_from_an_account() {
+    let s = setup(Mode::Guard);
+    s.env.set_auths(&[]);
+    s.policy.uninstall(&s.rule, &s.account);
 }
