@@ -278,6 +278,9 @@ describe('oracle flow', () => {
     const status = await call('GET', `/status?account=${ACCOUNT}`);
     assert.equal(status.json.linked, true);
     assert.equal(status.json.status.simSwapAt, report.signals.simSwapAt);
+    // Anyone may ask about any wallet, so the answer names no number, not even masked.
+    assert.equal('phone' in status.json, false);
+    assert.doesNotMatch(JSON.stringify(status.json), /\+\d|•/);
   });
 
   it('keeps the alarm even if a later check says no swap', async () => {

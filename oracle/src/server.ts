@@ -302,13 +302,18 @@ export function createOracleServer(deps: OracleDeps): Server {
       return checkAndReport(link);
     },
 
+    /**
+     * Anyone can ask about any wallet, and wallet addresses are public, so the
+     * answer never names the number, not even masked: a country code and the
+     * last digits are a head start for a SIM swapper. The app shows the masked
+     * number it got back when it linked.
+     */
     'GET /status': async (_req, url) => {
       const account = url.searchParams.get('account') ?? '';
       if (!STELLAR_CONTRACT.test(account)) throw new HttpError(400, 'BAD_ACCOUNT', 'account must be a C... address');
       const link = deps.store.get(account);
       return {
         linked: Boolean(link),
-        phone: link ? maskPhone(link.phone) : null,
         status: await deps.registry.status(account),
         now: now(),
       };
