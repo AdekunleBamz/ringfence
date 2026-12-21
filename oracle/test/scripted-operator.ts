@@ -10,7 +10,7 @@ export function scripted(...replies: Reply[]) {
   const fetchStub: typeof fetch = async (input, init) => {
     asked.push({
       path: String(input).split('/').at(-1) ?? '',
-      body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      body: parseBody(String(init?.body ?? '{}')),
       headers: (init?.headers ?? {}) as Record<string, string>,
     });
     const next = replies.shift();
@@ -36,3 +36,10 @@ export function scripted(...replies: Reply[]) {
 }
 
 export const camara = (status: number, code: string, message = code) => ({ status, body: { status, code, message } });
+
+/** JSON for CAMARA calls, form fields for Twilio's. */
+function parseBody(text: string): Record<string, unknown> {
+  return text.startsWith('{')
+    ? (JSON.parse(text) as Record<string, unknown>)
+    : Object.fromEntries(new URLSearchParams(text));
+}
