@@ -287,6 +287,24 @@ The status card said Clear, which is right, because that swap is past the 72-hou
 
 Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`, and `npm run setup:operator-key` makes the key pair for it. The private key stays in `.live/`, which git ignores. The public key goes to `oracle/operator-jwks.json`, which you publish and give the operator as your JWK URL, and the command prints the lines for `oracle/.env`. It signs with PS256 unless you ask for RS256 (`npm run setup:operator-key -- --alg RS256`), because an operator may only accept one of the two for your app, and the GSMA sandbox's own examples sign with PS256. Your own RSA (2048 bits or more) or P-256 key works too, in `CAMARA_CLIENT_KEY_FILE` or in `CAMARA_CLIENT_KEY` on one line with `\n`. Set `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`, and `CAMARA_CLIENT_KEY_ALG` (RS256, PS256 or ES256) to pick how it signs. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
 
+### Waiting codes through restarts
+
+Set `CODE_STORE_URL` and waiting codes live in Redis. The oracle speaks the Redis protocol itself (`oracle/src/redis.ts`), so there's nothing extra to install, and `rediss://` URLs use TLS. `npm run test:oracle` runs the store tests against a stand-in Redis. With `REDIS_TEST_URL=redis://127.0.0.1:6379` set, it runs them against a real one too.
+
+This is what a restart looks like with and without it. The bundled operator ran as its own process here, so only the oracle restarted (redis-server 7.0.15, `DRY_RUN=1`):
+
+```
+                     waiting codes in memory   CODE_STORE_URL=redis://127.0.0.1:6390/5
+send a code          {}                        {}
+(oracle restarts)
+a wrong code         CODE_EXPIRED              BAD_CODE
+the right code       CODE_EXPIRED              {"linked":false,"phoneHash":"fd9412c4…"}
+(oracle restarts)
+the second confirm   CODE_EXPIRED              {"linked":false,"phoneHash":"fd9412c4…"}
+```
+
+Without a store, the restart loses the code. With Redis, the restarted oracle still refuses the wrong code and takes the right one, and the second confirm works after yet another restart, from the keyed hash it kept. Redis held three keys for that code, each named by a 64-character keyed hash, and nothing else.
+
 ## Security model
 
 - The oracle can't move money because it isn't a signer. The worst a compromised oracle can do is raise a false alarm (the wallet locks) or hide a real one (the wallet acts like Ringfence isn't there).
@@ -300,7 +318,7 @@ Providers handle auth differently. You can put a ready token or API key in `CAMA
 - An early build put a testnet fee-payer key inside the public app. I merged that account into the relay account ([transaction](https://stellar.expert/explorer/testnet/tx/823f063e8505640e7bd64949e7b0c167aea2b6ad83b628124ec8fdf8d8f4a573)), so that key no longer controls anything.
 - Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Link codes are also limited per number and per wallet, since each one is a text someone pays for. A number gets one code every 30 seconds and 3 in 15 minutes, and a wallet gets 5 an hour. These are counted before the operator is asked, so a burst from many addresses still gets a number only one text. A try the operator failed or didn't answer doesn't count. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake. The oracle's `/whoami` shows the address you're counted as.
 - Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out. With a real operator the code goes out by SMS to that number, so only someone holding the phone can read it, and nobody can use the oracle to look up which wallet a number belongs to. In the demo the code shows up in the app, so there this only shows the flow.
-- Some state only lives in memory, on purpose. Codes waiting to be typed last at most 10 minutes, and the rate-limit counts at most an hour. A restart drops both: anyone in the middle of linking asks for a new code, and the counts start over, which on Render's free plan happens each time the server sleeps. Nothing on chain depends on them, and a linked number reconnects without a new transaction. The oracle never stores or logs a raw code. It keeps the operator's authenticationId and, once the operator accepts a code, an HMAC of it under a key that never leaves memory. Running more than one oracle, or one that must keep counting through restarts, would need this in a shared store with expiry, like Redis.
+- Codes waiting to be typed last at most 10 minutes. By default they live in the oracle's memory, so a restart drops them and anyone in the middle of linking asks for a new code. That's fine for one oracle. With `CODE_STORE_URL` set to a Redis URL (`redis://` or `rediss://`, from Render Key Value, Upstash or your own server) they live in Redis instead, shared by every oracle that points at it and kept through restarts, and Redis expires them with the code. Each entry is the provider's id for the code under a keyed hash of the wallet and number, so the store holds no phone number, no wallet and no code. The key comes from `PHONE_PEPPER`, so oracles that share a store need the same pepper. The oracle never stores or logs a raw code: once the provider accepts one, it keeps an HMAC of it for the second confirm. Rate-limit counts still live in each oracle's memory and last at most an hour, so a restart starts them over, which on Render's free plan happens each time the server sleeps. Nothing on chain depends on any of this, and a linked number reconnects without a new transaction.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 
 One thing to know: with the policy installed, re-link a phone through the account's `execute` (the app already does this). A direct `registry.link` call would put the registry on the call stack while the policy reads it, and Soroban refuses that kind of re-entry.
@@ -345,6 +363,7 @@ The oracle answers linking calls with these codes, and the app turns each one in
 | `NUMBER_UNKNOWN` | 422 | The operator doesn't know this number |
 | `OPERATOR_BUSY` | 503 | The operator is limiting how often the oracle calls |
 | `CARRIER_UNAVAILABLE` | 502 | The operator failed or didn't answer |
+| `CODE_STORE_UNAVAILABLE` | 503 | The oracle can't reach the Redis that keeps waiting codes. The code still works |
 | `SLOW_DOWN` | 429 | Too many requests from one visitor |
 
 ## Project layout
@@ -363,6 +382,7 @@ scripts/              deploy, env and dev helpers
 ## What I'd do next
 
 - More than one independent oracle, where any of them can raise an alarm
+- Rate limits in the shared store too, so several oracles count together
 - Phone recovery in the app (the contract side is done)
 - One daily allowance across all tokens, priced with an on-chain price feed
 - CAMARA Number Verification instead of one-time codes
