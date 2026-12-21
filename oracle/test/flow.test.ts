@@ -28,6 +28,11 @@ let registry: MemoryRegistry;
 const roomy = () => ({
   checks: new RateLimiter(100, 1_000, 60_000),
   visitors: new RateLimiter(100, 1_000, 60_000),
+  codes: {
+    gap: new RateLimiter(100, 1_000, 60_000),
+    perNumber: new RateLimiter(100, 1_000, 60_000),
+    perAccount: new RateLimiter(100, 1_000, 60_000),
+  },
 });
 
 async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -425,6 +430,68 @@ describe('oracle and an operator in trouble', () => {
       assert.deepEqual([flooded.status, flooded.json.error.code], [429, 'TOO_MANY_CODES']);
       const unknown = await start();
       assert.deepEqual([unknown.status, unknown.json.error.code], [422, 'NUMBER_UNKNOWN']);
+    } finally {
+      await oracle.stop();
+    }
+  });
+});
+
+describe('oracle code limits', () => {
+  it('limits codes per number and per wallet, wherever the requests come from', async () => {
+    let clock = 1_000_000;
+    const now = () => clock;
+    const op = scripted(...Array.from({ length: 20 }, (_, i) => ({ status: 200, body: { authenticationId: `id-${i}` } })));
+    const oracle = await startOracle({
+      codes: new OperatorCodes({ url: 'https://operator.example/one-time-password-sms/v1', version: 'v1', headers: {}, timeoutMs: 1_000, fetch: op.fetch }),
+      limits: {
+        ...roomy(),
+        codes: {
+          gap: new RateLimiter(1, 1_000, 30_000, now),
+          perNumber: new RateLimiter(2, 1_000, 15 * 60_000, now),
+          perAccount: new RateLimiter(3, 1_000, 60 * 60_000, now),
+        },
+      },
+    });
+    const start = (account: string, phoneNumber: string, from: string) => oracle.post('/link/start', { account, phoneNumber }, from);
+    try {
+      assert.equal((await start(ACCOUNT, PHONE, '198.51.100.1')).status, 200);
+      // Another wallet, from another address, asking for the same number right away: too soon.
+      const soon = await start(OTHER, PHONE, '198.51.100.2');
+      assert.deepEqual([soon.status, soon.json.error.code, soon.retryAfter], [429, 'TOO_MANY_CODES', '30']);
+      assert.match(soon.json.error.message, /30 seconds/);
+      clock += 31_000;
+      assert.equal((await start(OTHER, PHONE, '198.51.100.3')).status, 200);
+      clock += 31_000;
+      // Two codes for this number in 15 minutes is the cap here, whoever asks.
+      assert.equal((await start(RESTORED, PHONE, '198.51.100.4')).status, 429);
+
+      // Many requests at once, from many addresses, still get one number one code.
+      const burst = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => start(`C${String.fromCharCode(69 + i).repeat(55)}`, '+447700900999', `192.0.2.${i}`)),
+      );
+      assert.deepEqual(burst.map((r) => r.status).sort(), [200, 429, 429, 429, 429, 429]);
+
+      // A wallet trying number after number runs into its own cap: 3 here.
+      const numbers = ['+447700900101', '+447700900102', '+447700900103'];
+      const tries = [];
+      for (const n of numbers) tries.push((await start(ACCOUNT, n, '198.51.100.9')).status);
+      assert.deepEqual(tries, [200, 200, 429]);
+    } finally {
+      await oracle.stop();
+    }
+  });
+
+  it("doesn't count a code the operator never sent", async () => {
+    const op = scripted(camara(500, 'INTERNAL'), { status: 200, body: { authenticationId: 'id-ok' } });
+    const oracle = await startOracle({
+      codes: new OperatorCodes({ url: 'https://operator.example/one-time-password-sms/v1', version: 'v1', headers: {}, timeoutMs: 1_000, fetch: op.fetch }),
+      limits: { ...roomy(), codes: { ...roomy().codes, gap: new RateLimiter(1, 1_000, 30_000) } },
+    });
+    try {
+      const link = { account: ACCOUNT, phoneNumber: PHONE };
+      assert.equal((await oracle.post('/link/start', link)).status, 502);
+      assert.equal((await oracle.post('/link/start', link)).status, 200, 'the failed try left the number its turn');
+      assert.equal((await oracle.post('/link/start', link)).status, 429);
     } finally {
       await oracle.stop();
     }
