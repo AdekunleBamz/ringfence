@@ -287,6 +287,28 @@ The status card said Clear, which is right, because that swap is past the 72-hou
 
 Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`, and `npm run setup:operator-key` makes the key pair for it. The private key stays in `.live/`, which git ignores. The public key goes to `oracle/operator-jwks.json`, which you publish and give the operator as your JWK URL, and the command prints the lines for `oracle/.env`. It signs with PS256 unless you ask for RS256 (`npm run setup:operator-key -- --alg RS256`), because an operator may only accept one of the two for your app, and the GSMA sandbox's own examples sign with PS256. Your own RSA (2048 bits or more) or P-256 key works too, in `CAMARA_CLIENT_KEY_FILE` or in `CAMARA_CLIENT_KEY` on one line with `\n`. Set `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`, and `CAMARA_CLIENT_KEY_ALG` (RS256, PS256 or ES256) to pick how it signs. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
 
+### Link codes through Twilio Verify
+
+Most operators don't sell One Time Password SMS yet, and no CAMARA sandbox I found checks codes for real: GSMA's answers from fixed examples, and neither Telefónica's nor Omantel's sandbox offers the API. So the oracle can also send link codes through Twilio Verify, which makes the code, texts it and checks what the user typed, the way an operator would. SIM Swap still comes from the operator, or the bundled one. A free Twilio trial is enough to try it: it only texts numbers verified on the account, and the number you sign up with is verified already.
+
+1. Sign up at [twilio.com/try-twilio](https://www.twilio.com/try-twilio) with your own phone number.
+2. In the Twilio Console, open Verify, then Services, and create a service. Copy its Service SID (`VA…`).
+3. Copy the Account SID (`AC…`) and Auth Token from the Console's home page.
+4. Add them to `oracle/.env` and run `npm run code:check -- <your number>`.
+
+```bash
+# oracle/.env
+LINK_CODES=twilio-verify
+TWILIO_VERIFY_SERVICE_SID=VA...
+TWILIO_ACCOUNT_SID=AC...
+TWILIO_AUTH_TOKEN=...
+# or an API key, which Twilio advises for servers:
+# TWILIO_API_KEY_SID=SK...
+# TWILIO_API_KEY_SECRET=...
+```
+
+Twilio answers a wrong code with `pending`, which the oracle reads as wrong, so the code stays for another try. It deletes a verification once it's approved, expired (after 10 minutes) or out of tries, and answers 404 from then on, which the oracle reads as an expired code. Five wrong tries get 429 with error 60202, read as used up, and five codes to one number within 10 minutes get 60203, read as `TOO_MANY_CODES`. A number Twilio won't text comes back as `NUMBER_REFUSED`, with Twilio's reason in the message. `oracle/test/twilio-verify.test.ts` covers each of these answers, and a whole link through the oracle. I haven't run it against a live Twilio account yet.
+
 ### Waiting codes through restarts
 
 Set `CODE_STORE_URL` and waiting codes live in Redis. The oracle speaks the Redis protocol itself (`oracle/src/redis.ts`), so there's nothing extra to install, and `rediss://` URLs use TLS. `npm run test:oracle` runs the store tests against a stand-in Redis. With `REDIS_TEST_URL=redis://127.0.0.1:6379` set, it runs them against a real one too.
@@ -359,7 +381,7 @@ The oracle answers linking calls with these codes, and the app turns each one in
 | `CODE_EXPIRED` | 400 | No code is waiting, or it expired or was already used |
 | `CODE_USED_UP` | 400 | Too many wrong tries for this code |
 | `TOO_MANY_CODES` | 429 | Too many codes for this number or wallet, or the operator's own limit |
-| `NUMBER_REFUSED` | 422 | The operator won't text this number |
+| `NUMBER_REFUSED` | 422 | The operator, or Twilio, won't text this number. The message says why |
 | `NUMBER_UNKNOWN` | 422 | The operator doesn't know this number |
 | `OPERATOR_BUSY` | 503 | The operator is limiting how often the oracle calls |
 | `CARRIER_UNAVAILABLE` | 502 | The operator failed or didn't answer |
