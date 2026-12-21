@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DEFAULT_GUARD, explainError, explainRefusal, verdict, type CarrierStatus } from './verdict.ts';
+import { DEFAULT_GUARD, describeCheck, explainError, explainRefusal, verdict, type CarrierStatus } from './verdict.ts';
 
 const NOW = 1_800_000_000;
 const clean: CarrierStatus = { simSwapAt: 0, simWindowSecs: 120 * 86_400, deviceSwapAt: 0, checkedAt: NOW - 60 };
@@ -38,6 +38,37 @@ describe('verdict', () => {
 
   it("flags a carrier that can't vouch", () => {
     assert.equal(verdict(NOW, { ...clean, simWindowSecs: 0 }, DEFAULT_GUARD).state, 'cannot-vouch');
+  });
+});
+
+describe('describeCheck', () => {
+  // What the GSMA sandbox reported for +155500010: a SIM change five days back, with the date given.
+  const oldSwap = { ...clean, simSwapAt: NOW - 5 * 86_400, simWindowSecs: 315_360_000 };
+
+  it("calls an old swap old, and says it's past the cooldown", () => {
+    assert.equal(
+      describeCheck(NOW, oldSwap, DEFAULT_GUARD),
+      'The last SIM swap was 5 days ago, past the 72-hour cooldown, so nothing is held.',
+    );
+    const both = describeCheck(NOW, { ...oldSwap, deviceSwapAt: NOW - 3 * 86_400 }, DEFAULT_GUARD);
+    assert.equal(
+      both,
+      'The last SIM swap was 5 days ago and the last new device was 3 days ago, both past their cooldowns, so nothing is held.',
+    );
+  });
+
+  it('says a recent swap locks large moves, and for how long', () => {
+    assert.equal(
+      describeCheck(NOW, { ...clean, simSwapAt: NOW - 2 * 3600 }, DEFAULT_GUARD),
+      'The carrier reported a SIM swap 2 hours ago, so large moves stay locked for 72 hours after it.',
+    );
+    const device = describeCheck(NOW, { ...clean, deviceSwapAt: NOW - 600 }, DEFAULT_GUARD);
+    assert.match(device, /new device 10 minutes ago.*24 hours/);
+  });
+
+  it("keeps the plain wording for a clean line, and names a carrier that won't vouch", () => {
+    assert.equal(describeCheck(NOW, clean, DEFAULT_GUARD), 'No SIM or device swap reported.');
+    assert.match(describeCheck(NOW, { ...clean, simWindowSecs: 0 }, DEFAULT_GUARD), /didn't vouch/);
   });
 });
 

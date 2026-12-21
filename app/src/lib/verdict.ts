@@ -79,6 +79,42 @@ export function verdict(now: number, status: CarrierStatus | null, s: GuardSetti
   return { state: 'clear', title: 'Clear', detail };
 }
 
+/** "5 days", "3 hours", "20 minutes", rounded, for sentences about when something happened. */
+function span(secs: number): string {
+  const [n, unit] =
+    secs >= 2 * 86_400
+      ? [Math.round(secs / 86_400), 'day']
+      : secs >= 2 * 3600
+        ? [Math.round(secs / 3600), 'hour']
+        : [Math.max(1, Math.round(secs / 60)), 'minute'];
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * One line about a carrier check for the activity log. It goes by the same
+ * cooldowns as the status card, so a swap from days ago doesn't read as a
+ * recent one.
+ */
+export function describeCheck(now: number, status: CarrierStatus, s: GuardSettings): string {
+  const v = verdict(now, status, s);
+  if (v.state === 'locked') {
+    const [what, at, hours] =
+      v.cause === 'sim'
+        ? ['reported a SIM swap', status.simSwapAt, s.simCooldownHours]
+        : ['saw this SIM in a new device', status.deviceSwapAt, s.deviceCooldownHours];
+    return `The carrier ${what} ${span(now - at)} ago, so large moves stay locked for ${hours} hours after it.`;
+  }
+  if (v.state === 'cannot-vouch') {
+    return "The carrier didn't vouch for the SIM's history, so only payments within the daily allowance go through.";
+  }
+  const sim = status.simSwapAt > 0 ? `SIM swap was ${span(now - status.simSwapAt)} ago` : null;
+  const device = status.deviceSwapAt > 0 ? `new device was ${span(now - status.deviceSwapAt)} ago` : null;
+  if (sim && device) return `The last ${sim} and the last ${device}, both past their cooldowns, so nothing is held.`;
+  if (sim) return `The last ${sim}, past the ${s.simCooldownHours}-hour cooldown, so nothing is held.`;
+  if (device) return `The last ${device}, past the ${s.deviceCooldownHours}-hour cooldown, so nothing is held.`;
+  return 'No SIM or device swap reported.';
+}
+
 /** Contract error codes (RingfenceError and RegistryError) in words the user can act on. */
 const ERRORS: Record<number, [string, string]> = {
   3900: ['Ringfence is off for this rule', 'Turn Ringfence on first.'],
