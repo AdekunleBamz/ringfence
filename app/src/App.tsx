@@ -380,10 +380,10 @@ export function App() {
               <form onSubmit={confirmLink} className="stack">
                 <label>
                   Code sent to {phone}
-                  {/* Operators choose the code's length and may use letters, so take 4 to 10 characters. */}
+                  {/* Operators choose the code's length and may use letters, so take 4 to 10 of them. */}
                   <input
                     value={code}
-                    onChange={(e) => setCode(e.target.value.trim())}
+                    onChange={(e) => setCode(e.target.value.replace(/[^A-Za-z0-9]/g, ''))}
                     inputMode={pending.devCode ? 'numeric' : 'text'}
                     autoComplete="one-time-code"
                     maxLength={10}
