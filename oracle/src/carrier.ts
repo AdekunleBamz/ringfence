@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { toSignals, type CarrierSignals, type DeviceSwapDate, type SimSwapDate } from './signals.ts';
 
 /** Anything that can tell us about SIM and device swaps on a number. */
@@ -22,13 +23,91 @@ export type CamaraConfig = {
 export class CarrierError extends Error {
   readonly status: number;
   readonly code: string;
+  /** What the operator's Retry-After header asked for, in seconds, when it sent one. */
+  readonly retryAfterSecs: number | null;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfterSecs: number | null = null) {
     super(message);
     this.name = 'CarrierError';
     this.status = status;
     this.code = code;
+    this.retryAfterSecs = retryAfterSecs;
   }
+}
+
+/** How to reach a CAMARA API: auth headers, and how long to wait. */
+export type OperatorRequest = {
+  headers: Record<string, string>;
+  timeoutMs: number;
+  fetch?: typeof fetch;
+};
+
+/** An operator's answer, whatever its status. */
+export type OperatorReply = {
+  status: number;
+  ok: boolean;
+  /** The body as an object: {} when empty, null when it isn't a JSON object. */
+  json: Record<string, unknown> | null;
+  /** A CAMARA error body's code and message. A gateway's own error page usually has no code. */
+  code: string | null;
+  message: string | null;
+  retryAfterSecs: number | null;
+  /** Sent as x-correlator, so an operator can find the call in their logs. */
+  correlator: string;
+};
+
+/**
+ * One POST to a CAMARA API. A network failure or timeout throws a
+ * CarrierError; any answer comes back as is.
+ */
+export async function operatorPost(url: string, body: unknown, req: OperatorRequest): Promise<OperatorReply> {
+  const doFetch = req.fetch ?? fetch;
+  const correlator = randomUUID();
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'application/json',
+    'x-correlator': correlator,
+    ...req.headers,
+  };
+  let res: Response;
+  try {
+    res = await doFetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(req.timeoutMs),
+    });
+  } catch (err) {
+    throw new CarrierError(503, 'UNAVAILABLE', `Operator unreachable at ${url}: ${unreachable(err, req.timeoutMs)}`);
+  }
+  const text = await res.text();
+  let json: Record<string, unknown> | null = {};
+  if (text) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      json = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      json = null;
+    }
+  }
+  const retryAfter = Number(res.headers.get('retry-after'));
+  return {
+    status: res.status,
+    ok: res.ok,
+    json,
+    code: typeof json?.code === 'string' ? json.code : null,
+    message: typeof json?.message === 'string' ? json.message : null,
+    retryAfterSecs: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : null,
+    correlator,
+  };
+}
+
+/** Why a request never got an answer, in words for the logs. */
+export function unreachable(err: unknown, timeoutMs: number): string {
+  if (err instanceof Error && err.name === 'TimeoutError') return `no answer within ${timeoutMs} ms`;
+  const message = err instanceof Error ? err.message : String(err);
+  const cause = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return typeof cause === 'string' ? `${message} (${cause})` : message;
 }
 
 /**
@@ -69,29 +148,21 @@ export class CamaraCarrier implements Carrier {
   }
 
   async #post<T>(path: string, body: unknown): Promise<T> {
-    let res: Response;
-    try {
-      res = await this.#fetch(`${this.#cfg.baseUrl}${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', ...this.#cfg.headers },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.#cfg.timeoutMs),
-      });
-    } catch (err) {
-      throw new CarrierError(503, 'UNAVAILABLE', `Carrier unreachable: ${(err as Error).message}`);
+    const reply = await operatorPost(`${this.#cfg.baseUrl}${path}`, body, {
+      headers: this.#cfg.headers,
+      timeoutMs: this.#cfg.timeoutMs,
+      fetch: this.#fetch,
+    });
+    if (reply.json === null)
+      throw new CarrierError(reply.status, 'BAD_RESPONSE', `Carrier sent non-JSON (${reply.status})`);
+    if (!reply.ok) {
+      throw new CarrierError(
+        reply.status,
+        reply.code ?? 'CARRIER_ERROR',
+        reply.message ?? `Carrier returned ${reply.status}`,
+        reply.retryAfterSecs,
+      );
     }
-    const text = await res.text();
-    let json: Record<string, unknown> = {};
-    try {
-      json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-    } catch {
-      throw new CarrierError(res.status, 'BAD_RESPONSE', `Carrier sent non-JSON (${res.status})`);
-    }
-    if (!res.ok) {
-      const code = typeof json.code === 'string' ? json.code : 'CARRIER_ERROR';
-      const message = typeof json.message === 'string' ? json.message : `Carrier returned ${res.status}`;
-      throw new CarrierError(res.status, code, message);
-    }
-    return json as T;
+    return reply.json as T;
   }
 }
