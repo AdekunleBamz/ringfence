@@ -335,6 +335,12 @@ Set `CODE_STORE_URL` and waiting codes live in Redis, and so do their limits. Th
 
 On Render, a free Key Value instance in the oracle's region does the job: copy its internal URL (`redis://red-…:6379`) into `CODE_STORE_URL` on the oracle's service. The free instance keeps data only in memory, so restarting the Key Value itself clears it, but the oracle's own restarts, each time the free web service sleeps, no longer do. `/health` says `"codeStore": "redis"` when it's on.
 
+That internal URL only works on Render. For an oracle on your own machine, leave `CODE_STORE_URL` unset, run a local Redis (`redis://127.0.0.1:6379`), or turn on the Key Value's external URL (`rediss://…`, open only to the addresses you allow). The oracle pings the store when it starts and says so if it can't reach it, instead of failing at the first code:
+
+```
+  store:    can't reach redis://red-…:6379: getaddrinfo ENOTFOUND red-…. That's a Render internal URL, which only works from Render services in the same region. On your own machine, leave CODE_STORE_URL unset, or use a local Redis or the Key Value's external URL. Until then, link codes answer 503 CODE_STORE_UNAVAILABLE.
+```
+
 This is what a restart looks like with and without it. The bundled operator ran as its own process here, so only the oracle restarted (redis-server 7.0.15, `DRY_RUN=1`):
 
 ```
