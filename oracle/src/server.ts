@@ -4,6 +4,7 @@ import type { Carrier } from './carrier.ts';
 import { CarrierError } from './carrier.ts';
 import { parseSwapEvent } from './cloudevents.ts';
 import { clientAddress, type ClientAddressRule } from './client-address.ts';
+import { StoreError } from './code-store.ts';
 import { CodeRefused, LocalCodes, type CodeCheck, type LinkCodes } from './link-codes.ts';
 import { OtpBook } from './otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
@@ -127,13 +128,17 @@ export function createOracleServer(deps: OracleDeps): Server {
    * Trouble at the operator while sending or checking a code. A number the
    * operator won't text is the user's to fix. Anything else is the operator's
    * problem, never a wrong code: the details go to the log, and the user is
-   * told to try again.
+   * told to try again. The same goes for the store that keeps pending codes.
    */
   async function viaOperator<T>(task: () => Promise<T>): Promise<T> {
     try {
       return await task();
     } catch (err) {
       if (err instanceof CodeRefused) throw new HttpError(err.code === 'TOO_MANY_CODES' ? 429 : 422, err.code, err.message);
+      if (err instanceof StoreError) {
+        log(`[codes] ${err.message}`);
+        throw new HttpError(503, 'CODE_STORE_UNAVAILABLE', "The oracle can't reach its code store. Try again in a minute.", 60);
+      }
       if (!(err instanceof CarrierError)) throw err;
       log(`[operator] ${err.code} (${err.status}): ${err.message}`);
       if (err.status === 429) {
@@ -287,7 +292,8 @@ export function createOracleServer(deps: OracleDeps): Server {
       if ((await deps.registry.phoneOf(account)) !== hash) {
         return { linked: false, phoneHash: hash };
       }
-      codes.spend(account, phone);
+      // The link is done either way: a code the store couldn't drop expires on its own.
+      await Promise.resolve(codes.spend(account, phone)).catch((err: unknown) => log(`[codes] ${String(err)}`));
       const link: Link = { account, phone, phoneHash: hash, verifiedAt: now() };
       deps.store.set(link);
       return { linked: true, phoneHash: hash, phone: maskPhone(phone), ...(await checkAndReport(link)) };

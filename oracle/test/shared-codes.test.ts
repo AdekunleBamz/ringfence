@@ -5,6 +5,7 @@ import { OperatorCodes, ProviderCodes, codeHashKey, type CodeProvider } from '..
 import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
 import { RedisClient } from '../src/redis.ts';
 import { startFakeRedis } from './fake-redis.ts';
+import { startOracle } from './start-oracle.ts';
 
 const PHONE = '+2348031234567';
 const ACCOUNT = `C${'A'.repeat(55)}`;
@@ -86,5 +87,43 @@ describe('link codes shared by several oracles', () => {
     await assert.rejects(a.check(ACCOUNT, PHONE, code), StoreError);
     fake.hang(false);
     assert.equal(await a.check(ACCOUNT, PHONE, code), 'right');
+  });
+});
+
+describe('oracle and its code store', () => {
+  it('answers 503 while the store is down, without counting a wrong code, and the code works after', async () => {
+    const fake = await startFakeRedis();
+    const operator = await startMockCamara({ port: 0 });
+    const client = new RedisClient(fake.url, { timeoutMs: 200 });
+    const codes = new OperatorCodes({
+      url: `${operator.url}/one-time-password-sms/v1`,
+      version: 'v1',
+      headers: {},
+      timeoutMs: 2_000,
+      store: new RedisCodeStore(client),
+      hashKey: KEY,
+    });
+    const oracle = await startOracle({ codes });
+    try {
+      const link = { account: ACCOUNT, phoneNumber: PHONE };
+      assert.equal((await oracle.post('/link/start', link)).status, 200);
+      const code = operator.lastCode(PHONE) ?? '';
+      fake.hang(true);
+      const down = await oracle.post('/link/verify', { ...link, code });
+      assert.deepEqual([down.status, down.json.error.code, down.retryAfter], [503, 'CODE_STORE_UNAVAILABLE', '60']);
+      assert.doesNotMatch(down.json.error.message, /127\.0\.0\.1|redis/i, 'details stay in the log');
+      assert.ok(
+        oracle.lines.some((line) => /^\[codes\] Redis redis:\/\/127\.0\.0\.1:\d+: no answer within 200 ms/.test(line)),
+      );
+      fake.hang(false);
+      const back = await oracle.post('/link/verify', { ...link, code });
+      assert.equal(back.status, 200);
+      assert.match(back.json.phoneHash, /^[0-9a-f]{64}$/);
+    } finally {
+      await oracle.stop();
+      client.close();
+      await operator.close();
+      await fake.close();
+    }
   });
 });
