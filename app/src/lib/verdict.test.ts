@@ -55,7 +55,24 @@ describe('explainError', () => {
   });
 
   it('explains a wrong link code', () => {
-    assert.equal(explainError(new Error('That code is wrong or expired')).title, 'Wrong or expired code');
+    assert.equal(explainError(new Error('That code is wrong. Check it and try again.')).title, 'Wrong code');
+    assert.equal(explainError(new Error('A code is 4 to 10 letters or digits')).title, 'Wrong code');
+  });
+
+  it('tells a wrong code from one that ran out, and an outage from both', () => {
+    // How the app's oracle client throws: the message, plus the oracle's code.
+    const oracleError = (code: string, message: string) => Object.assign(new Error(message), { code });
+    const said = (code: string, message = 'from the oracle') => explainError(oracleError(code, message)).title;
+    assert.equal(said('BAD_CODE'), 'Wrong code');
+    assert.equal(said('CODE_EXPIRED'), 'Code expired');
+    assert.equal(said('CODE_USED_UP'), 'Too many wrong tries');
+    assert.equal(said('NUMBER_REFUSED'), "The operator won't text this number");
+    assert.equal(said('NUMBER_UNKNOWN'), "The operator doesn't know this number");
+    assert.equal(said('OPERATOR_BUSY'), 'Operator busy');
+    assert.equal(said('CARRIER_UNAVAILABLE'), "The operator didn't answer");
+    // The oracle says how long to wait, so that message is shown as it is.
+    const wait = explainError(oracleError('TOO_MANY_CODES', 'Too many codes for this number or wallet. Try again in 30 seconds.'));
+    assert.deepEqual([wait.title, wait.detail], ['Too many codes', 'Too many codes for this number or wallet. Try again in 30 seconds.']);
   });
 
   it("explains the oracle's rate limit", () => {

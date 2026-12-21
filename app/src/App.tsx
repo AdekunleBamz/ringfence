@@ -5,7 +5,7 @@ import { Timeline, type Entry } from './components/Timeline.tsx';
 import { config, missingConfig, usesOracleRelay } from './config.ts';
 import { randomTestNumber, saveTestNumber, savedTestNumber } from './lib/demo.ts';
 import { nowSecs, short } from './lib/format.ts';
-import { oracle, type Health, type StatusView } from './lib/oracle.ts';
+import { oracle, OracleError, type Health, type StatusView } from './lib/oracle.ts';
 import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
 import { DEFAULT_GUARD, explainError, explainRefusal, verdict } from './lib/verdict.ts';
 import * as wallet from './lib/wallet.ts';
@@ -194,8 +194,17 @@ export function App() {
     e.preventDefault();
     if (!account || !pending) return;
     void run('Linking your phone…', async () => {
+      const verify = async () => {
+        try {
+          return await oracle.verifyLink(account, phone, code);
+        } catch (err) {
+          // This code can't work anymore, so go back to the number, ready to send a new one.
+          if (err instanceof OracleError && (err.code === 'CODE_EXPIRED' || err.code === 'CODE_USED_UP')) startLinkAgain();
+          throw err;
+        }
+      };
       // The oracle only hands over the number's keyed hash once the code is right.
-      let res = await oracle.verifyLink(account, phone, code);
+      let res = await verify();
       if (res.linked) {
         add({
           tone: 'ok',
@@ -207,7 +216,7 @@ export function App() {
         add({ tone: 'ok', title: 'Phone linked on chain', detail: 'Only a keyed hash of the number is stored.', txHash: linkTx });
         // Give the oracle's view of the chain a moment to catch up with the new link.
         for (let tries = 0; ; tries++) {
-          res = await oracle.verifyLink(account, phone, code);
+          res = await verify();
           if (res.linked || tries === 3) break;
           await new Promise((resolve) => setTimeout(resolve, 2_000));
         }

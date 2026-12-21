@@ -111,8 +111,12 @@ export function explainError(err: unknown): Explained {
   if (known) return { code, title: known[0], detail: known[1] };
 
   const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
+  // The oracle's errors carry a stable code, like CODE_EXPIRED.
+  const label = err && typeof err === 'object' && 'code' in err && typeof err.code === 'string' ? err.code : '';
   for (const [test, title, detail] of PLAIN) {
-    if (test.test(name) || test.test(raw)) return { code: null, title, detail };
+    if (test.test(name) || test.test(raw) || (label && test.test(label))) {
+      return { code: null, title, detail: detail ?? raw.slice(0, 240) };
+    }
   }
   return { code, title: 'Something went wrong', detail: raw.slice(0, 240) };
 }
@@ -158,8 +162,12 @@ export function explainRefusal(
   };
 }
 
-/** Errors that come from the browser or the wallet kit rather than the contracts. */
-const PLAIN: Array<[RegExp, string, string]> = [
+/**
+ * Errors that come from the oracle, the browser or the wallet kit rather than
+ * the contracts. A null detail shows the error's own message, for errors that
+ * say how long to wait.
+ */
+const PLAIN: Array<[RegExp, string, string | null]> = [
   // Fee relay answers come first: the kit wraps them, e.g. in "Wallet deployment failed: …".
   [
     /RELAY_OFF|no fee payer/i,
@@ -171,11 +179,19 @@ const PLAIN: Array<[RegExp, string, string]> = [
     'Too many transactions',
     'The demo limits how fast each visitor can send. Wait a minute and try again.',
   ],
+  // Link codes. Operators choose how long a code is and how long it lasts.
+  [/^BAD_CODE$|That code is wrong|A code is 4 to 10/, 'Wrong code', 'Check the code in the text and try again.'],
+  [/^CODE_EXPIRED$/, 'Code expired', 'Codes only last a few minutes. Ask for a new one.'],
+  [/^CODE_USED_UP$/, 'Too many wrong tries', 'That code no longer works. Ask for a new one.'],
+  [/^TOO_MANY_CODES$/, 'Too many codes', null],
+  [/^NUMBER_REFUSED$/, "The operator won't text this number", 'Check the number and its country code, or try another one.'],
   [
-    /BAD_CODE|code is wrong or expired/i,
-    'Wrong or expired code',
-    'Check the six digits and try again. Codes last 10 minutes; use "start again" for a new one.',
+    /^NUMBER_UNKNOWN$/,
+    "The operator doesn't know this number",
+    'Check the number and its country code. Ringfence can only check numbers on an operator it talks to.',
   ],
+  [/^OPERATOR_BUSY$/, 'Operator busy', 'The mobile operator asked the oracle to slow down. Try again in a minute.'],
+  [/^CARRIER_UNAVAILABLE$/, "The operator didn't answer", 'Nothing changed. Try again in a minute.'],
   [
     /SLOW_DOWN|Too many requests to the oracle/i,
     'Too many requests',
