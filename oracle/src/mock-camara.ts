@@ -5,7 +5,7 @@ import { normalizePhone } from './phone.ts';
 
 /**
  * A stand-in mobile operator that speaks CAMARA SIM Swap v1, Device Swap v1 and
- * One Time Password SMS v1, so the whole flow runs without operator
+ * One Time Password SMS v1 and v2, so the whole flow runs without operator
  * credentials. Swap it for a real provider by changing CAMARA_BASE_URL; the
  * oracle code doesn't change. Its "texts" never leave the process: the demo
  * shows the code in the app instead.
@@ -48,6 +48,8 @@ export type MockCamaraOptions = {
   now?: () => number;
 };
 
+const camaraError = (status: number, code: string, message: string): [number, unknown] => [status, { status, code, message }];
+
 const isoAt = (unix: number) => new Date(unix * 1000).toISOString();
 
 export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<MockCamara> {
@@ -61,6 +63,7 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
   // One Time Password SMS: what was sent, by authenticationId, and the last code per number.
   const sentCodes = new Map<string, { phone: string; code: string; expiresAt: number; attemptsLeft: number }>();
   const lastCodes = new Map<string, string>();
+  let url = '';
 
   const line = (phone: string): Line => {
     let l = lines.get(phone);
@@ -126,49 +129,66 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
       const l = line(normalizePhone(String(b.phoneNumber ?? '')));
       return [200, check(l.deviceChange, Number(b.maxAge ?? 240))];
     },
-    '/one-time-password-sms/v1/send-code': async (b) => {
-      const phone = normalizePhone(String(b.phoneNumber ?? ''));
-      const message = typeof b.message === 'string' ? b.message : '';
-      if (!message.includes('{{code}}')) {
-        return [400, { status: 400, code: 'INVALID_ARGUMENT', message: 'message must contain {{code}}' }];
-      }
-      if (sentCodes.size > 10_000) {
-        for (const [id, c] of sentCodes) if (c.expiresAt < now()) sentCodes.delete(id);
-      }
-      const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
-      const authenticationId = randomUUID();
-      sentCodes.set(authenticationId, { phone, code, expiresAt: now() + 300, attemptsLeft: 3 });
-      lastCodes.set(phone, code);
-      return [200, { authenticationId }];
-    },
-    '/one-time-password-sms/v1/validate-code': async (b) => {
-      const id = String(b.authenticationId ?? '');
-      const sent = sentCodes.get(id);
-      if (!sent || sent.expiresAt < now()) {
-        sentCodes.delete(id);
-        return [400, { status: 400, code: 'ONE_TIME_PASSWORD_SMS.VERIFICATION_EXPIRED', message: 'The code expired or was already used' }];
-      }
-      if (String(b.code ?? '') !== sent.code) {
-        sent.attemptsLeft -= 1;
-        if (sent.attemptsLeft <= 0) {
-          sentCodes.delete(id);
-          return [400, { status: 400, code: 'ONE_TIME_PASSWORD_SMS.VERIFICATION_FAILED', message: 'Too many wrong codes' }];
-        }
-        return [400, { status: 400, code: 'ONE_TIME_PASSWORD_SMS.INVALID_OTP', message: 'That code is not valid' }];
-      }
-      sentCodes.delete(id);
-      return [204, null];
-    },
+    ...otpRoutes('v1'),
+    ...otpRoutes('v2'),
     '/_mock/swap': async (b) => {
       const kind: SwapKind = b.kind === 'device' ? 'device' : 'sim';
       return [200, await swap(String(b.phoneNumber ?? ''), kind)];
     },
   };
 
+  /**
+   * One Time Password SMS. The requests are the same in both versions; v2
+   * refuses body fields it doesn't declare and checks the authenticationId's
+   * format, as its spec says.
+   */
+  function otpRoutes(version: 'v1' | 'v2'): typeof routes {
+    const strict = version === 'v2';
+    const extra = (b: Record<string, unknown>, allowed: string[]) => strict && Object.keys(b).some((k) => !allowed.includes(k));
+    return {
+      [`/one-time-password-sms/${version}/send-code`]: async (b) => {
+        if (extra(b, ['phoneNumber', 'message'])) return camaraError(400, 'INVALID_ARGUMENT', 'Unknown property in the request body');
+        const phone = normalizePhone(String(b.phoneNumber ?? ''));
+        const message = typeof b.message === 'string' ? b.message : '';
+        if (!message.includes('{{code}}')) return camaraError(400, 'INVALID_ARGUMENT', 'message must contain {{code}}');
+        if (sentCodes.size > 10_000) {
+          for (const [id, c] of sentCodes) if (c.expiresAt < now()) sentCodes.delete(id);
+        }
+        const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+        const authenticationId = randomUUID();
+        sentCodes.set(authenticationId, { phone, code, expiresAt: now() + 300, attemptsLeft: 3 });
+        lastCodes.set(phone, code);
+        return [200, { authenticationId }];
+      },
+      [`/one-time-password-sms/${version}/validate-code`]: async (b) => {
+        const id = String(b.authenticationId ?? '');
+        if (extra(b, ['authenticationId', 'code']) || (strict && !/^[a-zA-Z0-9-]{1,36}$/.test(id))) {
+          return camaraError(400, 'INVALID_ARGUMENT', 'Client specified an invalid argument, request body or query param');
+        }
+        const sent = sentCodes.get(id);
+        if (!sent || sent.expiresAt < now()) {
+          sentCodes.delete(id);
+          return camaraError(400, 'ONE_TIME_PASSWORD_SMS.VERIFICATION_EXPIRED', 'The authenticationId is no longer valid');
+        }
+        if (String(b.code ?? '') !== sent.code) {
+          sent.attemptsLeft -= 1;
+          if (sent.attemptsLeft <= 0) {
+            sentCodes.delete(id);
+            return camaraError(400, 'ONE_TIME_PASSWORD_SMS.VERIFICATION_FAILED', 'The maximum number of attempts for this authenticationId was exceeded');
+          }
+          return camaraError(400, 'ONE_TIME_PASSWORD_SMS.INVALID_OTP', 'The provided OTP is not valid for this authenticationId');
+        }
+        sentCodes.delete(id);
+        return [204, null];
+      },
+    };
+  }
+
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://mock').pathname;
     const handler = req.method === 'POST' ? routes[path] : undefined;
-    if (!handler) return send(res, 404, { status: 404, code: 'NOT_FOUND', message: `No route ${req.method} ${path}` });
+    // Like an API gateway: a route that isn't there gets an error page with no CAMARA code.
+    if (!handler) return send(res, 404, { statusCode: 404, error: 'Not Found', message: `No route ${req.method} ${path}` });
     try {
       const [status, payload] = await handler(await readJson(req));
       send(res, status, payload);
@@ -179,22 +199,27 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
 
   await new Promise<void>((resolve) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
+  url = `http://127.0.0.1:${port}`;
 
   return {
-    url: `http://127.0.0.1:${port}`,
+    url,
     swap,
-    setWebhook(url, token = null) {
-      webhook = url ? { url, token } : null;
+    setWebhook(webhookUrl, token = null) {
+      webhook = webhookUrl ? { url: webhookUrl, token } : null;
     },
     lastCode: (phoneNumber) => lastCodes.get(normalizePhone(phoneNumber)) ?? null,
     close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
   };
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readText(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
-  const text = Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const text = await readText(req);
   if (!text) return {};
   const parsed: unknown = JSON.parse(text);
   if (!parsed || typeof parsed !== 'object') throw new Error('Body must be a JSON object');

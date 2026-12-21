@@ -40,6 +40,7 @@ let mockCamaraUrl: string | null = null;
 let carrier: CamaraCarrier;
 // Link codes go out through the operator's One Time Password SMS API, the bundled one included.
 let codes: LinkCodes;
+let codesLine: string;
 if (cfg.carrier.mode === 'mock') {
   const mock = await startMockCamara({ port: cfg.carrier.mockPort });
   mock.setWebhook(`${cfg.publicUrl}/webhooks/camara`, webhookToken);
@@ -55,14 +56,13 @@ if (cfg.carrier.mode === 'mock') {
     timeoutMs: 5_000,
     peek: (phone) => mock.lastCode(phone),
   });
+  codesLine = 'One Time Password SMS v1 on the bundled operator';
 } else {
-  carrier = new CamaraCarrier({ ...cfg.carrier, timeoutMs: 8_000 }, { name: 'camara' });
-  codes = new OperatorCodes({
-    url: `${cfg.carrier.baseUrl}${cfg.carrier.otpPath}`,
-    version: 'v1',
-    headers: cfg.carrier.headers,
-    timeoutMs: 8_000,
-  });
+  const c = cfg.carrier;
+  carrier = new CamaraCarrier({ ...c, timeoutMs: 8_000 }, { name: 'camara' });
+  const url = `${c.baseUrl}${c.otpPath}`;
+  codes = new OperatorCodes({ url, version: c.otpVersion, headers: c.headers, timeoutMs: 8_000 });
+  codesLine = `One Time Password SMS ${c.otpVersion} at ${url}`;
 }
 
 const server = createOracleServer({
@@ -83,6 +83,7 @@ const server = createOracleServer({
 server.listen(cfg.port, () => {
   console.log(`Ringfence oracle on ${cfg.publicUrl}`);
   console.log(`  carrier:  ${carrier.name}${mockCamaraUrl ? ` (${mockCamaraUrl})` : ''}`);
+  console.log(`  codes:    ${codesLine}`);
   console.log(`  registry: ${registry.contractId}${cfg.dryRun ? ' (dry run, nothing goes on chain)' : ''}`);
   console.log(`  oracle:   ${registry.oracleAddress}`);
   console.log(`  fees:     ${relay ? `paid by ${relay.address} (POST /relay)` : 'no fee payer, run npm run setup:fee-payer'}`);

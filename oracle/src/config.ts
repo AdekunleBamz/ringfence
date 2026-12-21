@@ -1,3 +1,5 @@
+import type { OtpVersion } from './link-codes.ts';
+
 export type OracleConfig = {
   port: number;
   publicUrl: string;
@@ -25,6 +27,8 @@ export type OracleConfig = {
         baseUrl: string;
         simSwapPath: string;
         deviceSwapPath: string | null;
+        /** One Time Password SMS version the operator runs (CAMARA_OTP_VERSION), never guessed from the path. */
+        otpVersion: OtpVersion;
         /** Path of the operator's One Time Password SMS API, which texts the link codes. */
         otpPath: string;
         headers: Record<string, string>;
@@ -48,17 +52,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
   };
 
   const mode = env.CARRIER_MODE === 'camara' ? 'camara' : 'mock';
-  const carrier: OracleConfig['carrier'] =
-    mode === 'mock'
-      ? { mode, mockPort: Number(env.MOCK_CAMARA_PORT ?? 8788) }
-      : {
-          mode,
-          baseUrl: required('CAMARA_BASE_URL').replace(/\/$/, ''),
-          simSwapPath: env.CAMARA_SIM_SWAP_PATH ?? '/sim-swap/v1',
-          deviceSwapPath: env.CAMARA_DEVICE_SWAP_PATH === 'off' ? null : (env.CAMARA_DEVICE_SWAP_PATH ?? '/device-swap/v1'),
-          otpPath: env.CAMARA_OTP_PATH ?? '/one-time-password-sms/v1',
-          headers: parseHeaders(env.CAMARA_HEADERS),
-        };
+  let carrier: OracleConfig['carrier'];
+  if (mode === 'mock') {
+    carrier = { mode, mockPort: Number(env.MOCK_CAMARA_PORT ?? 8788) };
+  } else {
+    // The requests are the same in 1.1.x and 2.0.0, but some answers read differently, so the version is set, not guessed.
+    const otpVersion = env.CAMARA_OTP_VERSION?.trim() || 'v1';
+    if (otpVersion !== 'v1' && otpVersion !== 'v2') {
+      throw new Error('CAMARA_OTP_VERSION must be v1 (One Time Password SMS 1.1.x) or v2 (2.0.0)');
+    }
+    carrier = {
+      mode,
+      baseUrl: required('CAMARA_BASE_URL').replace(/\/$/, ''),
+      simSwapPath: env.CAMARA_SIM_SWAP_PATH ?? '/sim-swap/v1',
+      deviceSwapPath: env.CAMARA_DEVICE_SWAP_PATH === 'off' ? null : (env.CAMARA_DEVICE_SWAP_PATH ?? '/device-swap/v1'),
+      otpVersion,
+      otpPath: env.CAMARA_OTP_PATH ?? `/one-time-password-sms/${otpVersion}`,
+      headers: parseHeaders(env.CAMARA_HEADERS),
+    };
+  }
 
   const feePayerSecret = env.FEE_PAYER_SECRET?.trim() || '';
   const accountWasmHash = (env.ACCOUNT_WASM_HASH?.trim() || ACCOUNT_WASM_HASH).toLowerCase();

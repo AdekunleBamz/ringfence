@@ -165,6 +165,25 @@ describe('link codes through the operator (CAMARA One Time Password SMS v1)', ()
     const codes = new OperatorCodes({ url: 'http://127.0.0.1:9/otp', version: 'v1', headers: {}, timeoutMs: 500 });
     await assert.rejects(codes.send(ACCOUNT, phone), (err: Error) => err.name === 'CarrierError');
   });
+
+  it("speaks v2 to the bundled operator, whose bodies are strict", async () => {
+    const codes = new OperatorCodes({
+      url: `${mock.url}/one-time-password-sms/v2`,
+      version: 'v2',
+      headers: {},
+      timeoutMs: 2_000,
+      peek: (p) => mock.lastCode(p),
+    });
+    const code = (await codes.send(ACCOUNT, phone)).devCode ?? '';
+    assert.equal(await codes.check(ACCOUNT, phone, code === '000000' ? '111111' : '000000'), 'wrong');
+    assert.equal(await codes.check(ACCOUNT, phone, code), 'right');
+    // v2 refuses a field its spec doesn't declare, which is why the oracle sends only phoneNumber and message.
+    const extra = await fetch(`${mock.url}/one-time-password-sms/v2/send-code`, {
+      method: 'POST',
+      body: JSON.stringify({ phoneNumber: phone, message: '{{code}}', sender: 'x' }),
+    });
+    assert.equal(extra.status, 400);
+  });
 });
 
 describe('oracle flow', () => {

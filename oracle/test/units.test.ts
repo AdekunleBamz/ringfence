@@ -196,6 +196,24 @@ describe('loadConfig', () => {
     assert.equal(loadConfig({ DRY_RUN: '1' }).webhookToken, null);
   });
 
+  const operator = { DRY_RUN: '1', CARRIER_MODE: 'camara', CAMARA_BASE_URL: 'https://operator.example/camara/' };
+  const camaraOf = (env: NodeJS.ProcessEnv) => {
+    const { carrier } = loadConfig(env);
+    assert.equal(carrier.mode, 'camara');
+    return carrier as Extract<typeof carrier, { mode: 'camara' }>;
+  };
+
+  it('pins the One Time Password SMS version instead of guessing it from the path', () => {
+    assert.deepEqual(
+      [camaraOf(operator).otpVersion, camaraOf(operator).otpPath, camaraOf(operator).baseUrl],
+      ['v1', '/one-time-password-sms/v1', 'https://operator.example/camara'],
+    );
+    assert.equal(camaraOf({ ...operator, CAMARA_OTP_VERSION: 'v2' }).otpPath, '/one-time-password-sms/v2');
+    const moved = camaraOf({ ...operator, CAMARA_OTP_VERSION: 'v2', CAMARA_OTP_PATH: '/otp/v2' });
+    assert.deepEqual([moved.otpVersion, moved.otpPath], ['v2', '/otp/v2']);
+    assert.throws(() => loadConfig({ ...operator, CAMARA_OTP_VERSION: 'v3' }), /CAMARA_OTP_VERSION must be v1/);
+  });
+
   it("shows Render's commit, shortened, and nothing when there isn't one", () => {
     assert.equal(loadConfig({ DRY_RUN: '1', RENDER_GIT_COMMIT: 'b0aadf6c01cb2da3a3baefd9c3e2e13442cda81c' }).commit, 'b0aadf6');
     assert.equal(loadConfig({ DRY_RUN: '1' }).commit, null);
