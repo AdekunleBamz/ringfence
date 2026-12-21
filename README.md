@@ -322,7 +322,12 @@ $ LINK_CODES=twilio-verify npm run code:check -- +23480…
 
 So a real provider refused the wrong code and the reused one, not only the oracle. Twilio took up to 12.6 seconds to answer, so the oracle gives it 20. My first try gave up at 8, a tenth of a second too soon.
 
-The live demo can send real texts too: set `LINK_CODES=twilio-verify` and the three `TWILIO_*` values on the oracle's Render service. Made-up +999 numbers still get their code on screen from the bundled operator, and a real number gets a real text. The oracle's `/health` then says `"codes": "twilio-verify"`. On a trial, Twilio only texts numbers verified on the account, so another real number is refused with that reason.
+The live demo sends real texts too. Its Render service has `LINK_CODES=twilio-verify` and the three `TWILIO_*` values, and `CODE_STORE_URL` pointing at a free Render Key Value, which [the oracle's `/health`](https://ringfence-oracle.onrender.com/health) shows as `"codes": "twilio-verify"` and `"codeStore": "redis"`. Made-up +999 numbers still get their code on screen from the bundled operator, and a real number gets a real text. It's a Twilio trial, so it only texts numbers verified on the account; any other real number is refused with that reason.
+
+I linked my own number on the live demo on 21 December 2026. The text came from Twilio, the app refused a wrong code first, and then took the right one:
+
+- [Phone linked on chain](https://stellar.expert/explorer/testnet/tx/12cf6dbe9a368bc98054ad646270356bafed1df678d9c82c8b29f5a6ff5c9757), 18:07:32 UTC: wallet `CBYKV0…ULVAF5` called the registry's `link` with the number's keyed hash, paid by the live relay.
+- [Carrier check recorded](https://stellar.expert/explorer/testnet/tx/bd9991fa7a22e3967b4f1cd5438eeef8c10767fdb5fcfbb6aca8f9d02323dcd9), five seconds later: the oracle's first `report` for it. No SIM or device swap reported, so the status card said Clear.
 
 ### Waiting codes through restarts
 
