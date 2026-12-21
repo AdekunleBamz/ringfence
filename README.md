@@ -182,7 +182,7 @@ CAMARA_OTP_PATH=/one-time-password-sms/v1   # the default: the operator texts th
 CAMARA_DEVICE_SWAP_PATH=off   # if your operator has no Device Swap API
 ```
 
-The same operator texts the link codes through its One Time Password SMS API. The oracle never sees the code, only the operator's `authenticationId`, and asks the operator to check what the user typed. The app takes codes of 4 to 10 letters or digits, since operators pick the format.
+The same operator texts the link codes through its One Time Password SMS API. The operator makes each code and checks it. The oracle passes along what the user typed, and once the operator accepts it, keeps a hash of it until the second confirm of the two-step link. Codes are 4 to 10 letters or digits, since operators pick the format, and the oracle turns away anything else before it reaches the operator.
 
 To see what an operator says about one number before you wire it in, run `npm run carrier:check -- <number>`. It prints the raw CAMARA answers and what the oracle would write on chain, without touching the chain. With the default mock operator, try `+99999991001` (SIM swapped two hours ago) or `+99999991002` (the operator won't vouch for it).
 
@@ -227,7 +227,7 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 - Your passkey is the only key in the browser. Fees go through a small relay on the oracle, which only pays for deploying a Ringfence wallet and for calls the wallet itself signed, with a fee cap and a rate limit.
 - An early build put a testnet fee-payer key inside the public app. I merged that account into the relay account ([transaction](https://stellar.expert/explorer/testnet/tx/823f063e8505640e7bd64949e7b0c167aea2b6ad83b628124ec8fdf8d8f4a573)), so that key no longer controls anything.
 - Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake. The oracle's `/whoami` shows the address you're counted as.
-- Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out, so it can't be used to look up which wallet a number belongs to.
+- Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out. With a real operator the code only reaches that phone, so nobody can use the oracle to look up which wallet a number belongs to. In the demo the code shows up in the app, so there this only shows the flow.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 
 One thing to know: with the policy installed, re-link a phone through the account's `execute` (the app already does this). A direct `registry.link` call would put the registry on the call stack while the policy reads it, and Soroban refuses that kind of re-entry.

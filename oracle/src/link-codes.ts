@@ -56,11 +56,12 @@ export type OperatorCodesConfig = {
 const MESSAGE = '{{code}} is your Ringfence code. It links this number to your wallet.';
 
 /**
- * CAMARA One Time Password SMS v1: the operator texts the code (send-code) and
- * checks what the user types (validate-code). The oracle never learns the code
- * itself, only the operator's authenticationId. After the operator accepts a
- * code once, the oracle keeps a hash of it so the second confirm doesn't need
- * the operator again (an operator code only validates once).
+ * CAMARA One Time Password SMS v1: the operator makes the code, texts it
+ * (send-code) and checks what the user typed (validate-code). The oracle
+ * passes the typed code along and stores only the operator's authenticationId.
+ * After the operator accepts a code, the oracle keeps a hash of it so the
+ * second confirm doesn't need the operator again (an operator code only
+ * validates once).
  */
 export class OperatorCodes implements LinkCodes {
   readonly #cfg: OperatorCodesConfig;
