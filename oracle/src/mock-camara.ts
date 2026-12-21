@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID, verify, type KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { normalizePhone } from './phone.ts';
@@ -8,7 +8,8 @@ import { normalizePhone } from './phone.ts';
  * One Time Password SMS v1 and v2, so the whole flow runs without operator
  * credentials. Swap it for a real provider by changing CAMARA_BASE_URL; the
  * oracle code doesn't change. Its "texts" never leave the process: the demo
- * shows the code in the app instead.
+ * shows the code in the app instead. With `auth` set, its APIs take OAuth
+ * access tokens from POST /oauth/token, the way real operators' do.
  *
  * Unknown numbers are treated as clean lines. Fixtures for testing:
  *   +99999991001  SIM swapped two hours ago
@@ -25,6 +26,10 @@ export type MockCamara = {
   setWebhook(url: string | null, token?: string | null): void;
   /** The code in the last text "sent" to a number, which the demo shows instead of an SMS. */
   lastCode(phoneNumber: string): string | null;
+  /** With `auth`: how many tokens the token endpoint has handed out. */
+  tokensIssued(): number;
+  /** With `auth`: forget every token handed out, as if the operator had revoked them. */
+  revokeTokens(): void;
   close(): Promise<void>;
 };
 
@@ -46,8 +51,24 @@ export type MockCamaraOptions = {
   /** Days the mock vouches for when it has no swap to report. */
   monitoredPeriodDays?: number;
   now?: () => number;
+  /**
+   * Make the APIs ask for access tokens (OAuth 2.0 client credentials). The
+   * client signs in with `secret` (Basic or form fields) or, as CAMARA's
+   * security profile asks, a private_key_jwt assertion `publicKey` verifies.
+   */
+  auth?: { clientId: string; secret?: string; publicKey?: KeyObject; tokenTtlSecs?: number };
 };
 
+/** The scope each API asks for, as the CAMARA specs name them. */
+const SCOPES: Array<[RegExp, string]> = [
+  [/^\/sim-swap\/v1\/retrieve-date$/, 'sim-swap:retrieve-date'],
+  [/^\/sim-swap\/v1\/check$/, 'sim-swap:check'],
+  [/^\/device-swap\/v1\/retrieve-date$/, 'device-swap:retrieve-date'],
+  [/^\/device-swap\/v1\/check$/, 'device-swap:check'],
+  [/^\/one-time-password-sms\/v[12]\//, 'one-time-password-sms:send-validate'],
+];
+
+const JWT_BEARER = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 const camaraError = (status: number, code: string, message: string): [number, unknown] => [status, { status, code, message }];
 
 const isoAt = (unix: number) => new Date(unix * 1000).toISOString();
@@ -63,6 +84,10 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
   // One Time Password SMS: what was sent, by authenticationId, and the last code per number.
   const sentCodes = new Map<string, { phone: string; code: string; expiresAt: number; attemptsLeft: number }>();
   const lastCodes = new Map<string, string>();
+  // OAuth: tokens handed out, and assertion IDs already used (an assertion only works once).
+  const tokens = new Map<string, { scopes: Set<string>; expiresAt: number }>();
+  const usedAssertions = new Set<string>();
+  let issued = 0;
   let url = '';
 
   const line = (phone: string): Line => {
@@ -184,11 +209,77 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
     };
   }
 
+  /** POST /oauth/token, the client credentials grant. */
+  function grantToken(form: URLSearchParams, authorization: string | undefined): [number, unknown] {
+    const a = opts.auth;
+    if (!a) return [404, { error: 'not_found' }];
+    if (form.get('grant_type') !== 'client_credentials') return [400, { error: 'unsupported_grant_type' }];
+    const scope = form.get('scope') ?? '';
+    if (!scope) return [400, { error: 'invalid_scope', error_description: 'scope is required' }];
+    let ok = false;
+    if (authorization?.startsWith('Basic ')) {
+      const pair = Buffer.from(authorization.slice(6), 'base64').toString('utf8');
+      const at = pair.indexOf(':');
+      ok = Boolean(a.secret) && decodeURIComponent(pair.slice(0, at)) === a.clientId && decodeURIComponent(pair.slice(at + 1)) === a.secret;
+    } else if (form.has('client_secret')) {
+      ok = Boolean(a.secret) && form.get('client_id') === a.clientId && form.get('client_secret') === a.secret;
+    } else if (form.get('client_assertion_type') === JWT_BEARER && a.publicKey) {
+      ok = assertionHolds(form.get('client_assertion') ?? '', a.publicKey, a.clientId, `${url}/oauth/token`);
+    }
+    if (!ok) return [401, { error: 'invalid_client' }];
+    const token = randomBytes(24).toString('base64url');
+    const ttl = a.tokenTtlSecs ?? 3600;
+    tokens.set(token, { scopes: new Set(scope.split(' ')), expiresAt: now() + ttl });
+    issued += 1;
+    return [200, { access_token: token, token_type: 'Bearer', expires_in: ttl, scope }];
+  }
+
+  /** A private_key_jwt assertion: signed by the client's key, for this endpoint, short-lived and used once. */
+  function assertionHolds(jwt: string, key: KeyObject, clientId: string, audience: string): boolean {
+    const [h, p, sig] = jwt.split('.');
+    if (!h || !p || !sig) return false;
+    try {
+      const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { alg?: string };
+      const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')) as Record<string, unknown>;
+      const signer = header.alg === 'ES256' ? { key, dsaEncoding: 'ieee-p1363' as const } : key;
+      if (!verify('sha256', Buffer.from(`${h}.${p}`), signer, Buffer.from(sig, 'base64url'))) return false;
+      const exp = Number(claims.exp);
+      const iat = Number(claims.iat ?? now());
+      const jti = String(claims.jti ?? '');
+      if (claims.iss !== clientId || claims.sub !== clientId || claims.aud !== audience) return false;
+      // CAMARA: an assertion lives at most 300 seconds.
+      if (!(exp > now()) || exp - iat > 300 || exp - now() > 300 || !jti || usedAssertions.has(jti)) return false;
+      usedAssertions.add(jti);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** With `auth`, an API call needs a live token that has the API's scope. */
+  function refused(path: string, authorization: string | undefined): [number, unknown] | null {
+    if (!opts.auth) return null;
+    const need = SCOPES.find(([pattern]) => pattern.test(path))?.[1];
+    if (!need) return null;
+    const t = tokens.get(authorization?.startsWith('Bearer ') ? authorization.slice(7) : '');
+    if (!t || t.expiresAt <= now()) {
+      return camaraError(401, 'UNAUTHENTICATED', 'Request not authenticated due to missing, invalid, or expired credentials.');
+    }
+    if (!t.scopes.has(need)) return camaraError(403, 'PERMISSION_DENIED', 'Client does not have sufficient permissions to perform this action.');
+    return null;
+  }
+
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://mock').pathname;
+    if (req.method === 'POST' && path === '/oauth/token') {
+      const [status, payload] = grantToken(new URLSearchParams(await readText(req)), req.headers.authorization);
+      return send(res, status, payload);
+    }
     const handler = req.method === 'POST' ? routes[path] : undefined;
     // Like an API gateway: a route that isn't there gets an error page with no CAMARA code.
     if (!handler) return send(res, 404, { statusCode: 404, error: 'Not Found', message: `No route ${req.method} ${path}` });
+    const no = refused(path, req.headers.authorization);
+    if (no) return send(res, ...no);
     try {
       const [status, payload] = await handler(await readJson(req));
       send(res, status, payload);
@@ -208,6 +299,8 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
       webhook = webhookUrl ? { url: webhookUrl, token } : null;
     },
     lastCode: (phoneNumber) => lastCodes.get(normalizePhone(phoneNumber)) ?? null,
+    tokensIssued: () => issued,
+    revokeTokens: () => tokens.clear(),
     close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
   };
 }

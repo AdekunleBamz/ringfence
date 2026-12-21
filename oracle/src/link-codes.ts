@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { CarrierError, operatorPost, type OperatorReply } from './carrier.ts';
+import type { TokenSource } from './operator-auth.ts';
 import type { CodeCheck, OtpBook } from './otp.ts';
 
 export type { CodeCheck } from './otp.ts';
@@ -68,6 +69,10 @@ export type OperatorCodesConfig = {
   version: OtpVersion;
   /** Auth headers the operator needs, as for SIM Swap. */
   headers: Record<string, string>;
+  /** Fetches and renews the operator's access token, for operators that use OAuth. */
+  token?: TokenSource | null;
+  /** The scope to ask for. CAMARA's is one-time-password-sms:send-validate. */
+  scope?: string;
   timeoutMs: number;
   /** Demo only: the code the bundled operator "texted", so the app can show it. */
   peek?: (phone: string) => string | null;
@@ -80,6 +85,7 @@ export type OperatorCodesConfig = {
 };
 
 const MESSAGE = '{{code}} is your Ringfence code. It links this number to your wallet.';
+const SCOPE = 'one-time-password-sms:send-validate';
 
 /** What an authenticationId may look like: v1 only caps it at 36 characters, v2 also fixes the letters. */
 const AUTHENTICATION_ID: Record<OtpVersion, RegExp> = { v1: /^[\x21-\x7e]{1,36}$/, v2: /^[a-zA-Z0-9-]{1,36}$/ };
@@ -216,6 +222,8 @@ export class OperatorCodes implements LinkCodes {
   #call(path: string, body: unknown): Promise<OperatorReply> {
     return operatorPost(`${this.#cfg.url}${path}`, body, {
       headers: this.#cfg.headers,
+      token: this.#cfg.token,
+      scope: this.#cfg.scope ?? SCOPE,
       timeoutMs: this.#cfg.timeoutMs,
       fetch: this.#cfg.fetch,
     });

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { TokenSource } from './operator-auth.ts';
 import { toSignals, type CarrierSignals, type DeviceSwapDate, type SimSwapDate } from './signals.ts';
 
 /** Anything that can tell us about SIM and device swaps on a number. */
@@ -16,6 +17,10 @@ export type CamaraConfig = {
   deviceSwapPath: string | null;
   /** Auth headers your provider needs (bearer token, API key, ...). */
   headers: Record<string, string>;
+  /** Fetches and renews the operator's access token, for operators that use OAuth. */
+  token?: TokenSource | null;
+  /** Scopes to ask the token endpoint for. Defaults to the ones in the CAMARA specs. */
+  scopes?: { simSwap: string; deviceSwap: string };
   timeoutMs: number;
 };
 
@@ -35,9 +40,11 @@ export class CarrierError extends Error {
   }
 }
 
-/** How to reach a CAMARA API: auth headers, and how long to wait. */
+/** How to reach a CAMARA API: auth headers or a token source, and how long to wait. */
 export type OperatorRequest = {
   headers: Record<string, string>;
+  token?: TokenSource | null;
+  scope?: string;
   timeoutMs: number;
   fetch?: typeof fetch;
 };
@@ -57,49 +64,64 @@ export type OperatorReply = {
 };
 
 /**
- * One POST to a CAMARA API. A network failure or timeout throws a
- * CarrierError; any answer comes back as is.
+ * One POST to a CAMARA API. With a token source it sends a bearer token and,
+ * if the operator answers 401, gets a fresh token and tries once more. A
+ * network failure or timeout throws a CarrierError; any answer comes back as is.
  */
 export async function operatorPost(url: string, body: unknown, req: OperatorRequest): Promise<OperatorReply> {
   const doFetch = req.fetch ?? fetch;
+  const scope = req.scope ?? '';
   const correlator = randomUUID();
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    accept: 'application/json',
-    'x-correlator': correlator,
-    ...req.headers,
-  };
-  let res: Response;
-  try {
-    res = await doFetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(req.timeoutMs),
-    });
-  } catch (err) {
-    throw new CarrierError(503, 'UNAVAILABLE', `Operator unreachable at ${url}: ${unreachable(err, req.timeoutMs)}`);
-  }
-  const text = await res.text();
-  let json: Record<string, unknown> | null = {};
-  if (text) {
-    try {
-      const parsed: unknown = JSON.parse(text);
-      json = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-    } catch {
-      json = null;
+  for (let attempt = 1; ; attempt++) {
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      'x-correlator': correlator,
+      ...req.headers,
+    };
+    if (req.token) {
+      for (const name of Object.keys(headers)) if (name.toLowerCase() === 'authorization') delete headers[name];
+      headers.authorization = `Bearer ${await req.token.get(scope)}`;
     }
+    let res: Response;
+    try {
+      res = await doFetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(req.timeoutMs),
+      });
+    } catch (err) {
+      throw new CarrierError(503, 'UNAVAILABLE', `Operator unreachable at ${url}: ${unreachable(err, req.timeoutMs)}`);
+    }
+    if (res.status === 401 && req.token && attempt === 1) {
+      // The token may have been revoked or run out early. Get a new one and try once more.
+      req.token.drop(scope);
+      await res.body?.cancel();
+      continue;
+    }
+    const text = await res.text();
+    let json: Record<string, unknown> | null = {};
+    if (text) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        json =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+      } catch {
+        json = null;
+      }
+    }
+    const retryAfter = Number(res.headers.get('retry-after'));
+    return {
+      status: res.status,
+      ok: res.ok,
+      json,
+      code: typeof json?.code === 'string' ? json.code : null,
+      message: typeof json?.message === 'string' ? json.message : null,
+      retryAfterSecs: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : null,
+      correlator,
+    };
   }
-  const retryAfter = Number(res.headers.get('retry-after'));
-  return {
-    status: res.status,
-    ok: res.ok,
-    json,
-    code: typeof json?.code === 'string' ? json.code : null,
-    message: typeof json?.message === 'string' ? json.message : null,
-    retryAfterSecs: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : null,
-    correlator,
-  };
 }
 
 /** Why a request never got an answer, in words for the logs. */
@@ -131,15 +153,24 @@ export class CamaraCarrier implements Carrier {
 
   async signals(phoneNumber: string): Promise<CarrierSignals> {
     const checkedAt = this.#now();
+    const scopes = this.#cfg.scopes ?? { simSwap: 'sim-swap:retrieve-date', deviceSwap: 'device-swap:retrieve-date' };
     // The SIM lookup must succeed: without it we have nothing to vouch with.
-    const sim = await this.#post<SimSwapDate>(`${this.#cfg.simSwapPath}/retrieve-date`, { phoneNumber });
+    const sim = await this.#post<SimSwapDate>(
+      `${this.#cfg.simSwapPath}/retrieve-date`,
+      { phoneNumber },
+      scopes.simSwap,
+    );
 
     // Device swap support varies by operator. It can only add an alarm, so a
     // failed lookup is logged and skipped rather than blocking the check.
     let device: DeviceSwapDate | null = null;
     if (this.#cfg.deviceSwapPath) {
       try {
-        device = await this.#post<DeviceSwapDate>(`${this.#cfg.deviceSwapPath}/retrieve-date`, { phoneNumber });
+        device = await this.#post<DeviceSwapDate>(
+          `${this.#cfg.deviceSwapPath}/retrieve-date`,
+          { phoneNumber },
+          scopes.deviceSwap,
+        );
       } catch (err) {
         console.warn(`[carrier] device swap lookup skipped: ${(err as Error).message}`);
       }
@@ -147,9 +178,11 @@ export class CamaraCarrier implements Carrier {
     return toSignals(sim, device, checkedAt);
   }
 
-  async #post<T>(path: string, body: unknown): Promise<T> {
+  async #post<T>(path: string, body: unknown, scope: string): Promise<T> {
     const reply = await operatorPost(`${this.#cfg.baseUrl}${path}`, body, {
       headers: this.#cfg.headers,
+      token: this.#cfg.token,
+      scope,
       timeoutMs: this.#cfg.timeoutMs,
       fetch: this.#fetch,
     });
