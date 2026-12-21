@@ -245,7 +245,7 @@ describe('operator tokens (OAuth 2.0 client credentials)', () => {
     assert.equal(claims.iss, CLIENT);
     assert.equal(claims.sub, CLIENT);
     assert.equal(claims.aud, url);
-    assert.ok(claims.exp - claims.iat <= 300);
+    assert.equal(claims.exp - claims.iat, 60, "well under CAMARA's 300 s cap, for servers that want fresh assertions");
     assert.match(claims.jti, /^[0-9a-f-]{36}$/);
   });
 

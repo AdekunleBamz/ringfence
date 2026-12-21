@@ -117,9 +117,10 @@ export class TokenSource {
 }
 
 /**
- * The private_key_jwt client assertion (RFC 7523). CAMARA caps its lifetime at
- * 300 seconds and wants the token endpoint's full URL as the audience; 240
- * seconds leaves room for clocks that drift apart.
+ * The private_key_jwt client assertion (RFC 7523). CAMARA lets it live up to
+ * 300 seconds and wants the token endpoint's full URL as its audience. Here it
+ * lives 60 seconds, since some sign-in servers, Keycloak among them, turn away
+ * assertions that don't arrive soon after they were made.
  */
 function clientAssertion(
   clientId: string,
@@ -130,7 +131,7 @@ function clientAssertion(
 ): string {
   const alg = key.asymmetricKeyType === 'ec' ? 'ES256' : 'RS256';
   const header = keyId ? { alg, typ: 'JWT', kid: keyId } : { alg, typ: 'JWT' };
-  const claims = { iss: clientId, sub: clientId, aud: audience, jti: randomUUID(), iat: now, exp: now + 240 };
+  const claims = { iss: clientId, sub: clientId, aud: audience, jti: randomUUID(), iat: now, exp: now + 60 };
   const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(claims))}`;
   const signature = sign('sha256', Buffer.from(input), alg === 'ES256' ? { key, dsaEncoding: 'ieee-p1363' } : key);
   return `${input}.${b64url(signature)}`;
