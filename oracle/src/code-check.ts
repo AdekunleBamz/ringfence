@@ -39,9 +39,10 @@ const account = 'code-check';
 // Prints each request and answer. Headers stay out, since they hold the provider's credentials.
 const loggingFetch: typeof fetch = async (input, init) => {
   console.log(`→ POST ${String(input)} ${typeof init?.body === 'string' ? init.body : ''}`);
+  const started = Date.now();
   const res = await fetch(input, init);
   const text = await res.clone().text();
-  console.log(`← ${res.status} ${text.slice(0, 600)}`);
+  console.log(`← ${res.status} after ${((Date.now() - started) / 1000).toFixed(1)} s: ${text.slice(0, 600)}`);
   return res;
 };
 
