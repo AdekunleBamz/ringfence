@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { CamaraCarrier } from './carrier.ts';
-import { openCodeStore } from './code-store.ts';
+import { RedisCodeLimits } from './code-limits.ts';
+import { MemoryCodeStore, RedisCodeStore } from './code-store.ts';
 import { loadConfig } from './config.ts';
 import { CamaraOtp, ProviderCodes, SplitCodes, codeHashKey, type CodeProvider } from './link-codes.ts';
 import { startMockCamara } from './mock-camara.ts';
 import { TokenSource } from './operator-auth.ts';
+import { RedisClient } from './redis.ts';
 import { MemoryRegistry, type Registry } from './registry.ts';
 import { createOracleServer, type FeeRelayLike } from './server.ts';
 import { LinkStore } from './store.ts';
@@ -71,8 +73,11 @@ if (cfg.carrier.mode === 'mock') {
   authLine = token ? `tokens from ${token.url} (${token.method})` : Object.keys(c.headers).length ? 'CAMARA_HEADERS' : 'none';
 }
 
-// Pending codes are keyed by hashes made with PHONE_PEPPER, so every oracle sharing a store reads the same keys.
-const pending = { store: openCodeStore(cfg.codeStoreUrl), hashKey: codeHashKey(cfg.pepper) };
+// With CODE_STORE_URL, waiting codes and their limits live in Redis, over one connection. Their keys are
+// hashes made with PHONE_PEPPER, so every oracle sharing the store reads the same ones.
+const redis = cfg.codeStoreUrl ? new RedisClient(cfg.codeStoreUrl) : null;
+const pending = { store: redis ? new RedisCodeStore(redis) : new MemoryCodeStore(), hashKey: codeHashKey(cfg.pepper) };
+const codeLimits = redis ? new RedisCodeLimits(redis) : undefined;
 const lc = cfg.linkCodes;
 const operator = new ProviderCodes(operatorCodes, { ...pending, peek });
 const twilio =
@@ -91,8 +96,8 @@ const twilio =
 const codes = !twilio ? operator : cfg.carrier.mode === 'mock' ? new SplitCodes(operator, twilio) : twilio;
 const codesLine =
   lc.via === 'twilio-verify'
-    ? `Twilio Verify, service ${lc.serviceSid}${cfg.carrier.mode === 'mock' ? ', for real numbers (+999 demo numbers stay on the bundled operator)' : ''}; waiting codes ${operator.where}`
-    : `${operatorLine}; waiting codes ${operator.where}`;
+    ? `Twilio Verify, service ${lc.serviceSid}${cfg.carrier.mode === 'mock' ? ', for real numbers (+999 demo numbers stay on the bundled operator)' : ''}; waiting codes and their limits ${operator.where}`
+    : `${operatorLine}; waiting codes and their limits ${operator.where}`;
 
 const server = createOracleServer({
   registry,
@@ -102,6 +107,7 @@ const server = createOracleServer({
   pepper: cfg.pepper,
   clientIp: cfg.clientIp,
   commit: cfg.commit,
+  codeLimits,
   codesInfo: { codes: lc.via, codeStore: cfg.codeStoreUrl ? 'redis' : 'memory' },
   mode: cfg.carrier.mode,
   mockCamaraUrl,

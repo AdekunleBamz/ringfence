@@ -1,4 +1,4 @@
-import { RedisClient, RedisReplyError, type RedisCommand, type RedisReply } from './redis.ts';
+import { RedisReplyError, type RedisClient, type RedisCommand, type RedisReply } from './redis.ts';
 
 /** The code store can't be reached. Not the user's doing, and their code isn't lost. */
 export class StoreError extends Error {
@@ -175,9 +175,4 @@ export class RedisCodeStore implements CodeStore {
     if (failed instanceof RedisReplyError) throw new StoreError(`Redis ${this.#redis.where}: ${failed.message}`);
     return replies;
   }
-}
-
-/** The store CODE_STORE_URL asks for: Redis for a redis:// or rediss:// URL, memory without one. */
-export function openCodeStore(url: string | null): CodeStore {
-  return url ? new RedisCodeStore(new RedisClient(url)) : new MemoryCodeStore();
 }
