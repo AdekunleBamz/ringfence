@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { IncomingMessage } from 'node:http';
+import { clientAddress } from '../src/client-address.ts';
 import { parseSwapEvent } from '../src/cloudevents.ts';
+import { loadConfig } from '../src/config.ts';
 import { OtpBook } from '../src/otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from '../src/phone.ts';
 import { signalsFromEvent, toSignals, UNBOUNDED_WINDOW_SECS } from '../src/signals.ts';
@@ -136,5 +139,43 @@ describe('OtpBook', () => {
     const code = otp.issue('C1', '+1');
     assert.equal(otp.check('C2', '+1', code), false);
     assert.equal(otp.check('C1', '+2', code), false);
+  });
+});
+
+describe('clientAddress', () => {
+  const request = (headers: Record<string, string>, remoteAddress = '10.0.0.9') =>
+    ({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+  const render = { header: 'true-client-ip', trustedProxies: 2 };
+
+  it('trusts no header unless told to', () => {
+    const req = request({ 'x-forwarded-for': '1.2.3.4', 'true-client-ip': '5.6.7.8' });
+    assert.equal(clientAddress(req), '10.0.0.9');
+  });
+
+  it("reads the header the proxy sets and ignores what the caller wrote into X-Forwarded-For", () => {
+    const req = request({ 'true-client-ip': '203.0.113.7', 'x-forwarded-for': '1.2.3.4, 203.0.113.7, 104.22.17.40' });
+    assert.equal(clientAddress(req, render), '203.0.113.7');
+  });
+
+  it('counts in from the right of X-Forwarded-For when that header is missing', () => {
+    // The caller sent "1.2.3.4"; Cloudflare appended the real address, Render appended Cloudflare's.
+    const req = request({ 'x-forwarded-for': '1.2.3.4, 203.0.113.7, 104.22.17.40' });
+    assert.equal(clientAddress(req, render), '203.0.113.7');
+    assert.equal(clientAddress(req, { trustedProxies: 1 }), '104.22.17.40');
+  });
+
+  it('falls back to the socket when X-Forwarded-For is shorter than the proxy chain', () => {
+    assert.equal(clientAddress(request({ 'x-forwarded-for': '203.0.113.7' }), render), '10.0.0.9');
+    assert.equal(clientAddress(request({}), render), '10.0.0.9');
+  });
+});
+
+describe('loadConfig', () => {
+  it("uses Render's proxy layout on Render and nothing elsewhere, unless told otherwise", () => {
+    assert.deepEqual(loadConfig({ DRY_RUN: '1' }).clientIp, { header: null, trustedProxies: 0 });
+    assert.deepEqual(loadConfig({ DRY_RUN: '1', RENDER: 'true' }).clientIp, { header: 'true-client-ip', trustedProxies: 2 });
+    const custom = loadConfig({ DRY_RUN: '1', RENDER: 'true', CLIENT_IP_HEADER: 'CF-Connecting-IP', TRUSTED_PROXIES: '1' });
+    assert.deepEqual(custom.clientIp, { header: 'cf-connecting-ip', trustedProxies: 1 });
+    assert.throws(() => loadConfig({ DRY_RUN: '1', TRUSTED_PROXIES: 'two' }), /TRUSTED_PROXIES/);
   });
 });

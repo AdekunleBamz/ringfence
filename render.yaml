@@ -29,3 +29,11 @@ services:
         generateValue: true
       - key: WEBHOOK_TOKEN
         generateValue: true
+      # Rate limits count callers by the address Cloudflare (in front of every
+      # Render service) writes into True-Client-IP. Render's proxy only appends
+      # to X-Forwarded-For, so its first entry is whatever the caller sent.
+      # The oracle uses these same values on Render even if they're missing.
+      - key: CLIENT_IP_HEADER
+        value: true-client-ip
+      - key: TRUSTED_PROXIES
+        value: "2"

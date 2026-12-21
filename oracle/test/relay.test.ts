@@ -191,6 +191,8 @@ describe('relay: HTTP route', () => {
       pepper: 'test-pepper',
       mode: 'mock',
       relay,
+      // How the live oracle runs on Render, behind Cloudflare.
+      clientIp: { header: 'true-client-ip', trustedProxies: 2 },
       log: () => {},
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -220,8 +222,11 @@ describe('relay: HTTP route', () => {
   });
   after(stop);
 
-  it('answers in the format the kit reads, with the caller address from X-Forwarded-For', async () => {
-    const { status, json } = await post({ func: 'AAAA', auth: ['BBBB'] }, { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' });
+  it('answers in the format the kit reads, and counts the caller by the address the proxy vouches for', async () => {
+    const { status, json } = await post(
+      { func: 'AAAA', auth: ['BBBB'] },
+      { 'x-forwarded-for': '1.2.3.4, 203.0.113.7, 104.22.17.40', 'true-client-ip': '203.0.113.7' },
+    );
     assert.equal(status, 200);
     assert.equal(json.success, true);
     assert.equal(json.hash, 'ab'.repeat(32));

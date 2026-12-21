@@ -188,7 +188,7 @@ describe('oracle flow', () => {
 });
 
 describe('oracle rate limits', () => {
-  it('slows down a visitor asking for too many codes and an account asking for too many checks', async () => {
+  it('slows down a visitor asking for too many codes, faked headers or not, and an account asking for too many checks', async () => {
     const registry = new MemoryRegistry();
     const store = new LinkStore(null);
     registry.link(ACCOUNT, 'ab'.repeat(32));
@@ -207,19 +207,30 @@ describe('oracle rate limits', () => {
       pepper: PEPPER,
       mode: 'mock',
       limits: { checks: new RateLimiter(1, 10, 60_000), visitors: new RateLimiter(2, 10, 60_000) },
+      clientIp: { header: 'true-client-ip', trustedProxies: 2 },
       log: () => {},
     });
     await new Promise<void>((resolve) => strict.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${(strict.address() as AddressInfo).port}`;
-    const post = async (path: string, body: unknown) => {
-      const res = await fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(body) });
+    const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+      const res = await fetch(`${url}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
       return { status: res.status, json: (await res.json()) as Record<string, any> };
     };
     try {
+      // A new made-up X-Forwarded-For on every try doesn't get a visitor a fresh allowance.
       const codes = [];
-      for (let i = 0; i < 3; i++) codes.push(await post('/link/start', { account: OTHER, phoneNumber: PHONE }));
+      for (let i = 0; i < 3; i++) {
+        const headers = {
+          'x-forwarded-for': `198.51.100.${i}, 203.0.113.7, 104.22.17.40`,
+          'true-client-ip': '203.0.113.7',
+        };
+        codes.push(await post('/link/start', { account: OTHER, phoneNumber: PHONE }, headers));
+      }
       assert.deepEqual(codes.map((r) => r.status), [200, 200, 429]);
       assert.equal(codes[2].json.error.code, 'SLOW_DOWN');
+      // Someone else behind the same proxy still gets in.
+      const other = await post('/link/start', { account: OTHER, phoneNumber: PHONE }, { 'true-client-ip': '203.0.113.99' });
+      assert.equal(other.status, 200);
 
       assert.equal((await post('/check', { account: ACCOUNT })).status, 200);
       const again = await post('/check', { account: ACCOUNT });

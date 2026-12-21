@@ -51,6 +51,7 @@ const server = createOracleServer({
   store: new LinkStore(cfg.storeFile),
   otp: new OtpBook(),
   pepper: cfg.pepper,
+  clientIp: cfg.clientIp,
   mode: cfg.carrier.mode,
   mockCamaraUrl,
   webhookToken: cfg.webhookToken,
@@ -64,4 +65,13 @@ server.listen(cfg.port, () => {
   console.log(`  registry: ${registry.contractId}${cfg.dryRun ? ' (dry run, nothing goes on chain)' : ''}`);
   console.log(`  oracle:   ${registry.oracleAddress}`);
   console.log(`  fees:     ${relay ? `paid by ${relay.address} (POST /relay)` : 'no fee payer, run npm run setup:fee-payer'}`);
+  console.log(`  callers:  ${describeClientIp(cfg.clientIp)}`);
 });
+
+function describeClientIp(rule: { header: string | null; trustedProxies: number }): string {
+  const parts = [];
+  if (rule.header) parts.push(`${rule.header} header`);
+  if (rule.trustedProxies > 0) parts.push(`X-Forwarded-For, ${rule.trustedProxies} in from the right`);
+  parts.push('socket address');
+  return `counted by ${parts.join(', then ')}`;
+}

@@ -3,6 +3,7 @@ import type { Carrier } from './carrier.ts';
 import { CarrierError } from './carrier.ts';
 import { parseSwapEvent } from './cloudevents.ts';
 import type { OtpBook } from './otp.ts';
+import { clientAddress, type ClientAddressRule } from './client-address.ts';
 import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
 import { RateLimiter } from './rate-limit.ts';
 import type { Registry } from './registry.ts';
@@ -27,6 +28,8 @@ export type OracleDeps = {
   relay?: FeeRelayLike | null;
   /** How often callers may use the routes that cost the oracle money. Defaults to `defaultLimits()`. */
   limits?: OracleLimits;
+  /** Where the caller's address comes from behind a proxy. Without it, the socket address is used. */
+  clientIp?: ClientAddressRule;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -77,6 +80,7 @@ export function createOracleServer(deps: OracleDeps): Server {
   const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
   const log = deps.log ?? ((line: string) => console.log(line));
   const limits = deps.limits ?? defaultLimits();
+  const caller = (req: IncomingMessage) => clientAddress(req, deps.clientIp);
 
   function throttle(limiter: RateLimiter, key: string) {
     if (!limiter.take(key)) {
@@ -149,14 +153,14 @@ export function createOracleServer(deps: OracleDeps): Server {
       if (!deps.relay) {
         throw new HttpError(503, 'RELAY_OFF', 'This oracle has no fee payer yet. Run npm run setup:fee-payer, then restart it.');
       }
-      const out = await deps.relay.submit(await readJson(req), clientAddress(req));
+      const out = await deps.relay.submit(await readJson(req), caller(req));
       log(`[relay] ${out.kind ?? 'call'} tx=${out.hash}`);
       return out;
     },
 
     /** Step 1 of linking: issue a one-time code for the number. */
     'POST /link/start': async (req) => {
-      throttle(limits.visitors, clientAddress(req));
+      throttle(limits.visitors, caller(req));
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
@@ -176,7 +180,7 @@ export function createOracleServer(deps: OracleDeps): Server {
      * store, say) reconnects without a new transaction.
      */
     'POST /link/verify': async (req) => {
-      throttle(limits.visitors, clientAddress(req));
+      throttle(limits.visitors, caller(req));
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
@@ -247,7 +251,7 @@ export function createOracleServer(deps: OracleDeps): Server {
       if (deps.mode !== 'mock' || !deps.mockCamaraUrl) {
         throw new HttpError(404, 'NOT_FOUND', 'Demo routes only exist in mock mode');
       }
-      throttle(limits.visitors, clientAddress(req));
+      throttle(limits.visitors, caller(req));
       const body = await readJson(req);
       const link = linked(accountFrom(body));
       const kind = body.kind === 'device' ? 'device' : 'sim';
@@ -298,12 +302,6 @@ function asHttpError(err: unknown): HttpError {
 }
 
 /** The caller's address for rate limiting: the first X-Forwarded-For hop behind a proxy like Render's. */
-function clientAddress(req: IncomingMessage): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-  return first || req.socket.remoteAddress || 'unknown';
-}
-
 function accountFrom(body: Record<string, unknown>): string {
   const account = typeof body.account === 'string' ? body.account.trim() : '';
   if (!STELLAR_CONTRACT.test(account)) throw new HttpError(400, 'BAD_ACCOUNT', 'account must be a C... smart account address');

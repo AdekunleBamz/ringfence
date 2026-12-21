@@ -12,6 +12,8 @@ export type OracleConfig = {
     registryId: string;
     oracleSecret: string;
   };
+  /** Where the caller's address comes from behind a proxy, for rate limits. */
+  clientIp: { header: string | null; trustedProxies: number };
   /** Fee relay for the web app (POST /relay). Null when FEE_PAYER_SECRET isn't set, or in a dry run. */
   relay: { feePayerSecret: string; accountWasmHash: string; maxFeeStroops: bigint } | null;
   carrier:
@@ -58,6 +60,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
   if (!/^[0-9a-f]{64}$/.test(accountWasmHash)) throw new Error('ACCOUNT_WASM_HASH must be 64 hex characters');
   const maxFee = env.RELAY_MAX_FEE_STROOPS?.trim();
   if (maxFee && !/^\d+$/.test(maxFee)) throw new Error('RELAY_MAX_FEE_STROOPS must be a whole number of stroops');
+  // Render sets RENDER=true. There, Cloudflare writes True-Client-IP, and two proxies
+  // (Cloudflare, then Render) append to X-Forwarded-For.
+  const onRender = env.RENDER === 'true';
+  const clientIpHeader = env.CLIENT_IP_HEADER?.trim().toLowerCase() || (onRender ? 'true-client-ip' : null);
+  const trustedProxies = env.TRUSTED_PROXIES?.trim() || (onRender ? '2' : '0');
+  if (!/^\d+$/.test(trustedProxies)) throw new Error('TRUSTED_PROXIES must be a whole number');
 
   return {
     port,
@@ -66,6 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
     storeFile: env.STORE_FILE ?? 'data/links.json',
     pepper: dryRun ? (env.PHONE_PEPPER ?? 'dry-run-pepper-not-secret') : required('PHONE_PEPPER'),
     webhookToken: env.WEBHOOK_TOKEN?.trim() || null,
+    clientIp: { header: clientIpHeader, trustedProxies: Number(trustedProxies) },
     dryRun,
     stellar: {
       rpcUrl: env.STELLAR_RPC_URL ?? TESTNET_RPC,
