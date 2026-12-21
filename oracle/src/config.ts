@@ -25,6 +25,8 @@ export type OracleConfig = {
         baseUrl: string;
         simSwapPath: string;
         deviceSwapPath: string | null;
+        /** Path of the operator's One Time Password SMS API, which texts the link codes. */
+        otpPath: string;
         headers: Record<string, string>;
       };
 };
@@ -54,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
           baseUrl: required('CAMARA_BASE_URL').replace(/\/$/, ''),
           simSwapPath: env.CAMARA_SIM_SWAP_PATH ?? '/sim-swap/v1',
           deviceSwapPath: env.CAMARA_DEVICE_SWAP_PATH === 'off' ? null : (env.CAMARA_DEVICE_SWAP_PATH ?? '/device-swap/v1'),
+          otpPath: env.CAMARA_OTP_PATH ?? '/one-time-password-sms/v1',
           headers: parseHeaders(env.CAMARA_HEADERS),
         };
 

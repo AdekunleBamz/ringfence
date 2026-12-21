@@ -3,8 +3,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Carrier } from './carrier.ts';
 import { CarrierError } from './carrier.ts';
 import { parseSwapEvent } from './cloudevents.ts';
-import type { OtpBook } from './otp.ts';
 import { clientAddress, type ClientAddressRule } from './client-address.ts';
+import { LocalCodes, type LinkCodes } from './link-codes.ts';
+import { OtpBook } from './otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from './phone.ts';
 import { RateLimiter } from './rate-limit.ts';
 import type { Registry } from './registry.ts';
@@ -16,7 +17,11 @@ export type OracleDeps = {
   registry: Registry;
   carrier: Carrier;
   store: LinkStore;
-  otp: OtpBook;
+  /**
+   * Sends and checks link codes. The oracle passes the operator's One Time
+   * Password SMS API; without it, the oracle keeps codes itself (tests do this).
+   */
+  codes?: LinkCodes;
   pepper: string;
   /** 'mock' enables /demo routes and returns one-time codes to the app. */
   mode: 'mock' | 'camara';
@@ -84,6 +89,17 @@ export function createOracleServer(deps: OracleDeps): Server {
   const log = deps.log ?? ((line: string) => console.log(line));
   const limits = deps.limits ?? defaultLimits();
   const caller = (req: IncomingMessage) => clientAddress(req, deps.clientIp);
+  const codes = deps.codes ?? new LocalCodes(new OtpBook(), { showCode: deps.mode === 'mock' });
+
+  /** Operator trouble while sending or checking a code is a 502, not the caller's fault. */
+  async function viaOperator<T>(task: () => Promise<T>): Promise<T> {
+    try {
+      return await task();
+    } catch (err) {
+      if (err instanceof CarrierError) throw new HttpError(502, 'CARRIER_UNAVAILABLE', err.message);
+      throw err;
+    }
+  }
 
   function throttle(limiter: RateLimiter, key: string) {
     if (!limiter.take(key)) {
@@ -166,16 +182,16 @@ export function createOracleServer(deps: OracleDeps): Server {
       return out;
     },
 
-    /** Step 1 of linking: issue a one-time code for the number. */
+    /** Step 1 of linking: the operator texts a one-time code to the number. */
     'POST /link/start': async (req) => {
       throttle(limits.visitors, caller(req));
       const body = await readJson(req);
       const account = accountFrom(body);
       const phone = phoneFrom(body);
-      const code = deps.otp.issue(account, phone);
-      log(`[link] code issued for ${short(account)} ${maskPhone(phone)}`);
-      // Demo only: a real deployment sends the code to the phone instead.
-      return deps.mode === 'mock' ? { devCode: code } : {};
+      const sent = await viaOperator(() => codes.send(account, phone));
+      log(`[link] code sent to ${maskPhone(phone)} for ${short(account)}`);
+      // Demo only: the bundled operator's "text" shows up in the app. A real operator texts the phone.
+      return deps.mode === 'mock' && sent.devCode ? { devCode: sent.devCode } : {};
     },
 
     /**
@@ -193,14 +209,14 @@ export function createOracleServer(deps: OracleDeps): Server {
       const account = accountFrom(body);
       const phone = phoneFrom(body);
       const code = typeof body.code === 'string' ? body.code.trim() : '';
-      if (!deps.otp.check(account, phone, code)) {
+      if (!(await viaOperator(() => codes.check(account, phone, code)))) {
         throw new HttpError(400, 'BAD_CODE', 'That code is wrong or expired');
       }
       const hash = phoneHash(phone, deps.pepper);
       if ((await deps.registry.phoneOf(account)) !== hash) {
         return { linked: false, phoneHash: hash };
       }
-      deps.otp.spend(account, phone);
+      codes.spend(account, phone);
       const link: Link = { account, phone, phoneHash: hash, verifiedAt: now() };
       deps.store.set(link);
       return { linked: true, phoneHash: hash, phone: maskPhone(phone), ...(await checkAndReport(link)) };

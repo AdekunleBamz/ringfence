@@ -4,7 +4,6 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { CamaraCarrier } from '../src/carrier.ts';
-import { OtpBook } from '../src/otp.ts';
 import { RateLimiter } from '../src/rate-limit.ts';
 import { MemoryRegistry } from '../src/registry.ts';
 import {
@@ -187,7 +186,6 @@ describe('relay: HTTP route', () => {
       registry: new MemoryRegistry(),
       carrier: new CamaraCarrier({ baseUrl: 'http://127.0.0.1:9', simSwapPath: '/s', deviceSwapPath: null, headers: {}, timeoutMs: 100 }, { name: 'none' }),
       store: new LinkStore(null),
-      otp: new OtpBook(),
       pepper: 'test-pepper',
       mode: 'mock',
       relay,

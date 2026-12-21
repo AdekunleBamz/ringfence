@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { CamaraCarrier } from './carrier.ts';
 import { loadConfig } from './config.ts';
+import { OperatorCodes, type LinkCodes } from './link-codes.ts';
 import { startMockCamara } from './mock-camara.ts';
-import { OtpBook } from './otp.ts';
 import { MemoryRegistry, type Registry } from './registry.ts';
 import { createOracleServer, type FeeRelayLike } from './server.ts';
 import { LinkStore } from './store.ts';
@@ -38,6 +38,8 @@ const webhookToken = cfg.webhookToken ?? randomBytes(24).toString('hex');
 
 let mockCamaraUrl: string | null = null;
 let carrier: CamaraCarrier;
+// Link codes go out through the operator's One Time Password SMS API, the bundled one included.
+let codes: LinkCodes;
 if (cfg.carrier.mode === 'mock') {
   const mock = await startMockCamara({ port: cfg.carrier.mockPort });
   mock.setWebhook(`${cfg.publicUrl}/webhooks/camara`, webhookToken);
@@ -46,15 +48,22 @@ if (cfg.carrier.mode === 'mock') {
     { baseUrl: mock.url, simSwapPath: '/sim-swap/v1', deviceSwapPath: '/device-swap/v1', headers: {}, timeoutMs: 5_000 },
     { name: 'mock-camara' },
   );
+  codes = new OperatorCodes({
+    url: `${mock.url}/one-time-password-sms/v1`,
+    headers: {},
+    timeoutMs: 5_000,
+    peek: (phone) => mock.lastCode(phone),
+  });
 } else {
   carrier = new CamaraCarrier({ ...cfg.carrier, timeoutMs: 8_000 }, { name: 'camara' });
+  codes = new OperatorCodes({ url: `${cfg.carrier.baseUrl}${cfg.carrier.otpPath}`, headers: cfg.carrier.headers, timeoutMs: 8_000 });
 }
 
 const server = createOracleServer({
   registry,
   carrier,
   store: new LinkStore(cfg.storeFile),
-  otp: new OtpBook(),
+  codes,
   pepper: cfg.pepper,
   clientIp: cfg.clientIp,
   commit: cfg.commit,

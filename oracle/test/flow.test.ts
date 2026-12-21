@@ -3,8 +3,8 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { CamaraCarrier } from '../src/carrier.ts';
+import { OperatorCodes } from '../src/link-codes.ts';
 import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
-import { OtpBook } from '../src/otp.ts';
 import { phoneHash } from '../src/phone.ts';
 import { RateLimiter } from '../src/rate-limit.ts';
 import { MemoryRegistry } from '../src/registry.ts';
@@ -42,7 +42,13 @@ before(async () => {
       { name: 'mock-camara' },
     ),
     store: new LinkStore(null),
-    otp: new OtpBook(),
+    // The same wiring as the live demo: codes go out through the operator's One Time Password SMS API.
+    codes: new OperatorCodes({
+      url: `${mock.url}/one-time-password-sms/v1`,
+      headers: {},
+      timeoutMs: 2_000,
+      peek: (phone) => mock.lastCode(phone),
+    }),
     pepper: PEPPER,
     mode: 'mock',
     mockCamaraUrl: mock.url,
@@ -105,6 +111,49 @@ describe('mock operator (CAMARA SIM Swap v1 / Device Swap v1 / One Time Password
 
     const noPlace = await otp('/send-code', { phoneNumber: '+447700900123', message: 'no code here' });
     assert.equal(noPlace.status, 400);
+  });
+});
+
+describe('link codes through the operator (CAMARA One Time Password SMS v1)', () => {
+  const phone = '+447700900456';
+  const makeCodes = (calls: string[] = []) =>
+    new OperatorCodes({
+      url: `${mock.url}/one-time-password-sms/v1`,
+      headers: {},
+      timeoutMs: 2_000,
+      peek: (p) => mock.lastCode(p),
+      fetch: async (input, init) => {
+        calls.push(String(input).split('/').at(-1) ?? '');
+        return fetch(input, init);
+      },
+    });
+
+  it('has the operator text the code, checks it there once, then remembers it for the second confirm', async () => {
+    const calls: string[] = [];
+    const codes = makeCodes(calls);
+    const { devCode } = await codes.send(ACCOUNT, phone);
+    assert.equal(devCode, mock.lastCode(phone));
+    const code = devCode ?? '';
+    assert.equal(await codes.check(ACCOUNT, phone, code === '000000' ? '111111' : '000000'), false);
+    assert.equal(await codes.check(ACCOUNT, phone, code), true);
+    assert.equal(await codes.check(ACCOUNT, phone, code), true);
+    assert.deepEqual(calls, ['send-code', 'validate-code', 'validate-code']);
+    assert.equal(await codes.check(OTHER, phone, code), false, 'bound to the account');
+    codes.spend(ACCOUNT, phone);
+    assert.equal(await codes.check(ACCOUNT, phone, code), false);
+  });
+
+  it('gives up on a code the operator has burned after too many wrong tries', async () => {
+    const codes = makeCodes();
+    const code = (await codes.send(ACCOUNT, phone)).devCode ?? '';
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 3; i++) assert.equal(await codes.check(ACCOUNT, phone, wrong), false);
+    assert.equal(await codes.check(ACCOUNT, phone, code), false);
+  });
+
+  it("reports an operator that can't be reached as a carrier error", async () => {
+    const codes = new OperatorCodes({ url: 'http://127.0.0.1:9/otp', headers: {}, timeoutMs: 500 });
+    await assert.rejects(codes.send(ACCOUNT, phone), (err: Error) => err.name === 'CarrierError');
   });
 });
 
@@ -229,7 +278,6 @@ describe('oracle rate limits', () => {
         },
       },
       store,
-      otp: new OtpBook(),
       pepper: PEPPER,
       mode: 'mock',
       limits: { checks: new RateLimiter(1, 10, 60_000), visitors: new RateLimiter(2, 10, 60_000) },
@@ -274,7 +322,6 @@ describe('oracle without a webhook token', () => {
       registry: new MemoryRegistry(),
       carrier: { name: 'unused', signals: async () => ({ simSwapAt: 0, simWindowSecs: 0, deviceSwapAt: 0, checkedAt: 0 }) },
       store: new LinkStore(null),
-      otp: new OtpBook(),
       pepper: PEPPER,
       mode: 'mock',
       log: () => {},
