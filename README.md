@@ -117,8 +117,8 @@ The operator side already exists in those markets. Cell C, MTN and Telkom in Sou
 | Passkey wallet | Real (Smart Account Kit 0.11, OpenZeppelin smart account v0.8) |
 | Other tokens (USDC and so on) | The policy meters any SEP-41 token, each with its own daily allowance in that token's units, so 20 means 20 XLM or 20 USDC. The app only sends XLM |
 | Transaction fees | Paid by the oracle through a small fee relay, from a testnet-only account on the server. The browser never holds a key. Stellar's public testnet relayer only accepts requests from its own demo site, so I run my own |
-| Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1, Device Swap v1 and One Time Password SMS v1, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against Telefónica Open Gateway's sandbox (see [Using a real operator](#using-a-real-operator)) |
-| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS v1. The bundled operator implements that API, and in the demo its text shows up in the app instead of on your phone. Telefónica's sandbox doesn't offer this API yet (it answers 404), so this part hasn't run against a real operator |
+| Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1, Device Swap v1 and One Time Password SMS v1 and v2, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against Telefónica Open Gateway's sandbox (see [Using a real operator](#using-a-real-operator)) |
+| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS, version 1.1 or 2.0 as set in `CAMARA_OTP_VERSION`. The bundled operator implements both, and in the demo its text shows up in the app instead of on your phone. The tests cover every answer the two specs define, plus outages, timeouts and OAuth sign-in. Telefónica's sandbox doesn't offer this API yet (it answers 404), so this part hasn't run against a real operator |
 | Phone recovery | The contract supports it (`Mode::Recovery`), but it isn't in the app yet |
 | More than one oracle | Not built. There's one trusted oracle key for now |
 
@@ -177,12 +177,24 @@ Any CAMARA SIM Swap v1 provider should work: an operator's GSMA Open Gateway API
 # oracle/.env
 CARRIER_MODE=camara
 CAMARA_BASE_URL=https://your-provider.example.com/camara
-CAMARA_HEADERS='{"Authorization":"Bearer <token>"}'
-CAMARA_OTP_PATH=/one-time-password-sms/v1   # the default: the operator texts the link codes
+CAMARA_OTP_VERSION=v1         # One Time Password SMS 1.1.x, or v2 for 2.0.0
 CAMARA_DEVICE_SWAP_PATH=off   # if your operator has no Device Swap API
+
+# Auth: a ready token or API key...
+CAMARA_HEADERS='{"Authorization":"Bearer <token>"}'
+# ...or OAuth client credentials, and the oracle gets and renews tokens itself
+CAMARA_TOKEN_URL=https://your-provider.example.com/oauth/token
+CAMARA_CLIENT_ID=<client id>
+CAMARA_CLIENT_KEY_FILE=/etc/secrets/camara-client.pem   # private_key_jwt, what CAMARA asks for
 ```
 
-The same operator texts the link codes through its One Time Password SMS API. The operator makes each code and checks it. The oracle passes along what the user typed, and once the operator accepts it, keeps a hash of it until the second confirm of the two-step link. Codes are 4 to 10 letters or digits, since operators pick the format, and the oracle turns away anything else before it reaches the operator.
+The same operator texts the link codes through its One Time Password SMS API. The operator makes each code and checks it. The oracle passes along what the user typed, and once the operator accepts it, keeps a keyed hash of it until the second confirm of the two-step link. Codes are 4 to 10 letters or digits, since operators pick the format, and the oracle turns away anything else before it reaches the operator.
+
+The oracle reads every answer the One Time Password SMS spec defines. A wrong code (`INVALID_OTP`) can be typed again, up to five times, or fewer if the operator stops sooner. A code that expired, was used, or that the operator no longer knows means asking for a new one. A number the operator won't text, or doesn't know, gets its own message. Anything else, like a 401, a 403 for a missing scope, a 404 with no CAMARA error code, a 429, a 5xx or no answer within 8 seconds, is the operator's problem and never counts as a wrong code. The app says to try again, the oracle keeps the code so the user can try the same one, and the details go to the oracle's log with the call's `x-correlator`, so the operator can find it.
+
+The version is a setting, not a guess from the path. 1.1.x and 2.0.0 take the same requests, but a 404 from send-code means different things: 2.0.0 says `IDENTIFIER_NOT_FOUND` for a number it doesn't know, where 1.1.x used the generic `NOT_FOUND`. 2.0.0 also refuses body fields it doesn't declare, so the oracle only sends `phoneNumber` and `message`.
+
+To try an operator's code API before you wire it in, run `npm run code:check -- <number>`. It has the operator text a code and asks you for it. Then it tries a wrong code, your code, and your code once more, and prints each request and answer. It never prints the auth headers or the token request.
 
 To see what an operator says about one number before you wire it in, run `npm run carrier:check -- <number>`. It prints the raw CAMARA answers and what the oracle would write on chain, without touching the chain. With the default mock operator, try `+99999991001` (SIM swapped two hours ago) or `+99999991002` (the operator won't vouch for it).
 
@@ -213,7 +225,7 @@ What the oracle would write on chain:
 
 Their sandbox has no Device Swap API, so the oracle skipped it and carried on, which is what it's built to do. A SIM swap from 0.4 days earlier means Ringfence would hold large payments until 72 hours after that swap.
 
-Providers handle auth differently (API keys, OAuth client credentials, CIBA). You can put a ready token in `CAMARA_HEADERS`, or add an auth step in [`oracle/src/carrier.ts`](oracle/src/carrier.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
+Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`. For that, put an RSA (2048 bits or more) or P-256 private key in `CAMARA_CLIENT_KEY_FILE`, or in `CAMARA_CLIENT_KEY` on one line with `\n`, and set `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
 
 ## Security model
 
@@ -226,8 +238,9 @@ Providers handle auth differently (API keys, OAuth client credentials, CIBA). Yo
 - You can't sneak around it with `execute`. Calls made through the account's `execute` are judged by what they actually call, and allowances are counted per token per UTC day, so splitting a payment into smaller ones doesn't help.
 - Your passkey is the only key in the browser. Fees go through a small relay on the oracle, which only pays for deploying a Ringfence wallet and for calls the wallet itself signed, with a fee cap and a rate limit.
 - An early build put a testnet fee-payer key inside the public app. I merged that account into the relay account ([transaction](https://stellar.expert/explorer/testnet/tx/823f063e8505640e7bd64949e7b0c167aea2b6ad83b628124ec8fdf8d8f4a573)), so that key no longer controls anything.
-- Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake. The oracle's `/whoami` shows the address you're counted as.
+- Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Link codes are also limited per number and per wallet, since each one is a text someone pays for. A number gets one code every 30 seconds and 3 in 15 minutes, and a wallet gets 5 an hour. These are counted before the operator is asked, so a burst from many addresses still gets a number only one text. A try the operator failed or didn't answer doesn't count. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake. The oracle's `/whoami` shows the address you're counted as.
 - Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out. With a real operator the code goes out by SMS to that number, so only someone holding the phone can read it, and nobody can use the oracle to look up which wallet a number belongs to. In the demo the code shows up in the app, so there this only shows the flow.
+- Some state only lives in memory, on purpose. Codes waiting to be typed last at most 10 minutes, and the rate-limit counts at most an hour. A restart drops both: anyone in the middle of linking asks for a new code, and the counts start over, which on Render's free plan happens each time the server sleeps. Nothing on chain depends on them, and a linked number reconnects without a new transaction. The oracle never stores or logs a raw code. It keeps the operator's authenticationId and, once the operator accepts a code, an HMAC of it under a key that never leaves memory. Running more than one oracle, or one that must keep counting through restarts, would need this in a shared store with expiry, like Redis.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 
 One thing to know: with the policy installed, re-link a phone through the account's `execute` (the app already does this). A direct `registry.link` call would put the registry on the call stack while the policy reads it, and Soroban refuses that kind of re-entry.
@@ -238,7 +251,7 @@ One thing to know: with the policy installed, re-link a phone through the accoun
 - A fresh carrier check is one operator API call plus one `report` transaction that the oracle pays for. The transaction is cheap: the [SIM swap alarm](https://stellar.expert/explorer/testnet/tx/c3058c8626844db5bc49b029ca05a2e3eb6a8624347842bbd1f2340c0228be93) above cost 4,684 stroops (under 0.0005 XLM) on testnet.
 - A swap notification costs one `report` per wallet linked to that number.
 - Setting up a wallet costs more, because it creates storage that's paid for up front. For one new wallet on the live demo, the relay paid about 0.63 XLM: 0.07 to [deploy it](https://stellar.expert/explorer/testnet/tx/af52f76ab30cd55c1a4077e09df05f322676b5d1075e39aa8cd20fbb123cddee), 0.24 to [link the phone](https://stellar.expert/explorer/testnet/tx/806db126ea8063fbbff7c5e028677aaa05d48ac8768346ffa8191933933a4c08) and 0.32 to [turn Ringfence on](https://stellar.expert/explorer/testnet/tx/a13e983372a11a686c82cd4e3a4c65cd78014e3c807426ce2cc58cf2cd4ca162). The oracle's [first report](https://stellar.expert/explorer/testnet/tx/061844ab6393c3304662292c2377b3cfcfde4f3565b3bc44094ec33e2d81b6d2) for that wallet cost 0.16 XLM, against 4,684 stroops for later ones. Its [first payment](https://stellar.expert/explorer/testnet/tx/e42a526b7907800bb37fdbebad73b1421cabfc4c6f5425acf0d170366405d1f1) cost 0.02 XLM because it opened the spending counter for XLM, and the [next one](https://stellar.expert/explorer/testnet/tx/f668e2be486db031b52220c5f55d9b6f9754b8b11f0cc78ab664f1655ee4d1f9) cost 0.0017.
-- The operator call is the real cost. Operators charge for SIM Swap lookups, prices depend on the operator and the country, and MTN Nigeria wants banks to pay telcos for these checks ([Techpoint Africa](https://techpoint.africa/insight/sim-swap-fraud-mtn-wants-payments/)). That's why checks only run before large actions and the oracle caps them at 5 per account a minute. In a real product the wallet provider would pay per check, the way banks do.
+- The operator call is the real cost. Operators charge for SIM Swap lookups, prices depend on the operator and the country, and MTN Nigeria wants banks to pay telcos for these checks ([Techpoint Africa](https://techpoint.africa/insight/sim-swap-fraud-mtn-wants-payments/)). That's why checks only run before large actions and the oracle caps them at 5 per account a minute. Link codes are texts the operator charges for too, which is why they're capped per number and per wallet. In a real product the wallet provider would pay per check, the way banks do.
 
 ## Error codes
 
@@ -259,6 +272,20 @@ One thing to know: with the policy installed, re-link a phone through the accoun
 | 3920 | Registry: account has no linked phone |
 | 3921 | Registry: report stamped in the future |
 | 3922 | Registry: report older than the stored one |
+
+The oracle answers linking calls with these codes, and the app turns each one into a plain message:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `BAD_CODE` | 400 | Wrong code, or not 4 to 10 letters or digits. The code still works |
+| `CODE_EXPIRED` | 400 | No code is waiting, or it expired or was already used |
+| `CODE_USED_UP` | 400 | Too many wrong tries for this code |
+| `TOO_MANY_CODES` | 429 | Too many codes for this number or wallet, or the operator's own limit |
+| `NUMBER_REFUSED` | 422 | The operator won't text this number |
+| `NUMBER_UNKNOWN` | 422 | The operator doesn't know this number |
+| `OPERATOR_BUSY` | 503 | The operator is limiting how often the oracle calls |
+| `CARRIER_UNAVAILABLE` | 502 | The operator failed or didn't answer |
+| `SLOW_DOWN` | 429 | Too many requests from one visitor |
 
 ## Project layout
 
