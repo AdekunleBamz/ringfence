@@ -155,7 +155,13 @@ function tokenSettings(env: NodeJS.ProcessEnv, headers: Record<string, string>):
     }
   }
   const secret = env.CAMARA_CLIENT_SECRET?.trim() || '';
-  const method = env.CAMARA_CLIENT_AUTH?.trim() || (pem ? 'private_key_jwt' : 'client_secret_basic');
+  const method = env.CAMARA_CLIENT_AUTH?.trim() || (pem ? 'private_key_jwt' : secret ? 'client_secret_basic' : '');
+  if (!method) {
+    throw new Error(
+      'CAMARA_TOKEN_URL needs a key or a secret. For private_key_jwt, set CAMARA_CLIENT_KEY_FILE and CAMARA_CLIENT_KEY_ID ' +
+        '(npm run setup:operator-key prints both). For a client secret, set CAMARA_CLIENT_SECRET.',
+    );
+  }
   if (method === 'private_key_jwt') {
     if (!pem) throw new Error('CAMARA_CLIENT_KEY or CAMARA_CLIENT_KEY_FILE is missing: private_key_jwt signs with your private key');
     return { url, clientId, auth: { method, key: clientKey(pem), keyId: env.CAMARA_CLIENT_KEY_ID?.trim() || null } };

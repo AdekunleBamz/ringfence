@@ -241,7 +241,8 @@ describe('loadConfig', () => {
 
     assert.throws(() => loadConfig({ ...oauth, CAMARA_TOKEN_URL: 'http://operator.example/token', CAMARA_CLIENT_SECRET: 'shh' }), /https/);
     assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_ID: '', CAMARA_CLIENT_SECRET: 'shh' }), /CAMARA_CLIENT_ID/);
-    assert.throws(() => loadConfig(oauth), /CAMARA_CLIENT_SECRET is missing/);
+    assert.throws(() => loadConfig(oauth), /needs a key or a secret.*setup:operator-key/);
+    assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_AUTH: 'client_secret_post' }), /CAMARA_CLIENT_SECRET is missing/);
     assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_AUTH: 'private_key_jwt' }), /CAMARA_CLIENT_KEY/);
     assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_SECRET: 'shh', CAMARA_CLIENT_AUTH: 'mtls' }), /CAMARA_CLIENT_AUTH/);
     assert.throws(() => loadConfig({ ...oauth, CAMARA_CLIENT_KEY_FILE: join(tmpdir(), 'no-such-key.pem') }), /can't be read/);
