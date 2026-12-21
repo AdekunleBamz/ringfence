@@ -86,8 +86,8 @@ export class TwilioVerify implements CodeProvider {
     // Approved before, expired or out of tries: Twilio has deleted the verification.
     if (r.status === 404) return 'expired';
     if (r.status === 429 && r.code === 60202) return 'used-up';
-    // A code Twilio can't take at all, such as one with letters in it.
-    if (r.status === 400 && r.code === 60200) return 'wrong';
+    // A code Twilio can't take at all, such as one with letters in it. A 60200 about anything else is the oracle's setup.
+    if (r.status === 400 && r.code === 60200 && /\bCode\b/.test(r.message ?? '')) return 'wrong';
     throw this.#outage(r, 'checking a code');
   }
 

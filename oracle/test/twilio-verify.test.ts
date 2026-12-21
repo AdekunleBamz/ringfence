@@ -120,6 +120,23 @@ describe('Twilio Verify', () => {
     );
   });
 
+  it('reads a 60200 on a check as a wrong code only when Twilio names Code', async () => {
+    const twilio = scripted(
+      started,
+      error(400, 60200, 'Invalid parameter `Code`: 12ab'),
+      error(400, 60200, `Invalid parameter \`VerificationSid\`: VE${'0'.repeat(32)}`),
+      checked('approved'),
+    );
+    const codes = codesFor(twilio);
+    await codes.send(ACCOUNT, PHONE);
+    assert.equal(await codes.check(ACCOUNT, PHONE, '12ab'), 'wrong');
+    await assert.rejects(
+      codes.check(ACCOUNT, PHONE, '222222'),
+      (err: unknown) => err instanceof CarrierError && /refused one of the oracle's settings \(60200/.test(err.message),
+    );
+    assert.equal(await codes.check(ACCOUNT, PHONE, '222222'), 'right', 'the outage kept the code');
+  });
+
   it('calls a missing Verify service an outage, not a refused number', async () => {
     const codes = codesFor(scripted(error(404, 20404, 'The requested resource was not found')));
     await assert.rejects(
