@@ -1,4 +1,4 @@
-import { createPrivateKey, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { CarrierError, unreachable } from './carrier.ts';
 
 /** How the oracle proves who it is to the operator's token endpoint. */
@@ -148,6 +148,28 @@ export function clientKey(pem: string): KeyObject {
   if (key.asymmetricKeyType === 'rsa' && (details?.modulusLength ?? 0) >= 2048) return key;
   if (key.asymmetricKeyType === 'ec' && details?.namedCurve === 'prime256v1') return key;
   throw new Error('CAMARA_CLIENT_KEY must be an RSA key of 2048 bits or more, or an EC key on P-256');
+}
+
+/**
+ * The public half of the client's key, as one entry of the JSON Web Key Set an
+ * operator fetches from your JWK URL to check the oracle's assertions.
+ */
+export function publicJwk(key: KeyObject): Record<string, string> {
+  const exported = (key.type === 'private' ? createPublicKey(key) : key).export({ format: 'jwk' });
+  const members = keyMembers(Object.fromEntries(Object.entries(exported).map(([k, v]) => [k, String(v)])));
+  return { ...members, kid: jwkThumbprint(members), use: 'sig', alg: members.kty === 'EC' ? 'ES256' : 'RS256' };
+}
+
+/** RFC 7638 thumbprint: a key ID anyone can work out from the public key itself. */
+export function jwkThumbprint(jwk: Record<string, string>): string {
+  return createHash('sha256')
+    .update(JSON.stringify(keyMembers(jwk)))
+    .digest('base64url');
+}
+
+/** The members that define a key, in the order RFC 7638 hashes them. */
+function keyMembers(jwk: Record<string, string>): Record<string, string> {
+  return jwk.kty === 'EC' ? { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y } : { e: jwk.e, kty: jwk.kty, n: jwk.n };
 }
 
 const b64url = (data: string | Buffer) => Buffer.from(data).toString('base64url');

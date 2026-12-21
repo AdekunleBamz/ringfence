@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import { CamaraCarrier, CarrierError } from '../src/carrier.ts';
 import { CodeRefused, OperatorCodes, type OtpVersion } from '../src/link-codes.ts';
 import { startMockCamara, type MockCamara } from '../src/mock-camara.ts';
-import { clientKey, TokenSource } from '../src/operator-auth.ts';
+import { clientKey, jwkThumbprint, publicJwk, TokenSource } from '../src/operator-auth.ts';
 import { camara, scripted, type Reply } from './scripted-operator.ts';
 
 const ACCOUNT = `C${'A'.repeat(55)}`;
@@ -314,6 +314,40 @@ describe('operator tokens (OAuth 2.0 client credentials)', () => {
       codesWith(ecOperator, right, 'sim-swap:retrieve-date').send(ACCOUNT, PHONE),
       isCarrierError(403),
     );
+  });
+
+  it('publishes the public key in a form the operator can check sign-ins with', async () => {
+    // RFC 7638's own example key, and the thumbprint the RFC gives for it.
+    const n =
+      '0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw';
+    assert.equal(
+      jwkThumbprint({ kty: 'RSA', e: 'AQAB', n, alg: 'RS256' }),
+      'NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs',
+    );
+
+    const jwk = publicJwk(rsa.privateKey);
+    assert.deepEqual(Object.keys(jwk).sort(), ['alg', 'e', 'kid', 'kty', 'n', 'use']);
+    assert.deepEqual([jwk.alg, jwk.use, jwk.kid], ['RS256', 'sig', jwkThumbprint(jwk)]);
+    assert.equal(publicJwk(ec.publicKey).alg, 'ES256');
+
+    // An operator that only has the published entry can check the oracle's sign-in.
+    const operator = await startMockCamara({
+      now,
+      auth: { clientId: CLIENT, publicKey: createPublicKey({ key: jwk, format: 'jwk' }) },
+    });
+    try {
+      const token = new TokenSource(
+        {
+          url: `${operator.url}/oauth/token`,
+          clientId: CLIENT,
+          auth: { method: 'private_key_jwt', key: rsa.privateKey, keyId: jwk.kid },
+        },
+        { now },
+      );
+      assert.ok(await token.get('one-time-password-sms:send-validate'));
+    } finally {
+      await operator.close();
+    }
   });
 
   it('only takes RSA keys of 2048 bits or more, or EC keys on P-256', () => {

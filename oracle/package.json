@@ -14,6 +14,7 @@
     "start": "tsx src/index.ts",
     "carrier:check": "tsx src/carrier-check.ts",
     "code:check": "tsx src/code-check.ts",
+    "setup:operator-key": "tsx src/operator-key.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

@@ -26,6 +26,7 @@
     "test:oracle": "npm run test --workspace oracle",
     "test:app": "npm run test --workspace app",
     "carrier:check": "npm run carrier:check --workspace oracle --",
-    "code:check": "npm run code:check --workspace oracle --"
+    "code:check": "npm run code:check --workspace oracle --",
+    "setup:operator-key": "npm run setup:operator-key --workspace oracle --"
   }
 }
