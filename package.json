@@ -25,6 +25,7 @@
     "test:contracts": "cargo test --manifest-path contracts/Cargo.toml",
     "test:oracle": "npm run test --workspace oracle",
     "test:app": "npm run test --workspace app",
-    "carrier:check": "npm run carrier:check --workspace oracle --"
+    "carrier:check": "npm run carrier:check --workspace oracle --",
+    "code:check": "npm run code:check --workspace oracle --"
   }
 }

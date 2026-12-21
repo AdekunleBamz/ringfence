@@ -13,6 +13,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "carrier:check": "tsx src/carrier-check.ts",
+    "code:check": "tsx src/code-check.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
