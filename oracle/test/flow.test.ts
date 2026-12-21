@@ -204,6 +204,15 @@ describe('oracle flow', () => {
     assert.equal(status.json.linked, true);
   });
 
+  it("turns away codes that can't be real before asking the operator", async () => {
+    await call('POST', '/link/start', { account: OTHER, phoneNumber: PHONE });
+    for (const code of ['12', 'x'.repeat(5_000), 'ab-12', '']) {
+      const res = await call('POST', '/link/verify', { account: OTHER, phoneNumber: PHONE, code });
+      assert.equal(res.status, 400, `${code.slice(0, 12)}…`);
+      assert.equal(res.json.error.code, 'BAD_CODE');
+    }
+  });
+
   it('rejects a wrong code', async () => {
     await call('POST', '/link/start', { account: OTHER, phoneNumber: PHONE });
     const bad = await call('POST', '/link/verify', { account: OTHER, phoneNumber: PHONE, code: '12345x' });

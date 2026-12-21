@@ -80,6 +80,7 @@ class HttpError extends Error {
 }
 
 const STELLAR_CONTRACT = /^C[A-Z2-7]{55}$/;
+const LINK_CODE = /^[A-Za-z0-9]{4,10}$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
 type Handler = (req: IncomingMessage, url: URL) => Promise<unknown>;
@@ -209,6 +210,8 @@ export function createOracleServer(deps: OracleDeps): Server {
       const account = accountFrom(body);
       const phone = phoneFrom(body);
       const code = typeof body.code === 'string' ? body.code.trim() : '';
+      // Operators pick the format, but a code is 4 to 10 letters or digits. Anything else never reaches them.
+      if (!LINK_CODE.test(code)) throw new HttpError(400, 'BAD_CODE', 'A code is 4 to 10 letters or digits');
       if (!(await viaOperator(() => codes.check(account, phone, code)))) {
         throw new HttpError(400, 'BAD_CODE', 'That code is wrong or expired');
       }
