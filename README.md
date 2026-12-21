@@ -118,7 +118,7 @@ The operator side already exists in those markets. Cell C, MTN and Telkom in Sou
 | Other tokens (USDC and so on) | The policy meters any SEP-41 token, each with its own daily allowance in that token's units, so 20 means 20 XLM or 20 USDC. The app only sends XLM |
 | Transaction fees | Paid by the oracle through a small fee relay, from a testnet-only account on the server. The browser never holds a key. Stellar's public testnet relayer only accepts requests from its own demo site, so I run my own |
 | Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1, Device Swap v1 and One Time Password SMS v1 and v2, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against the Telefónica and GSMA Open Gateway sandboxes (see [Using a real operator](#using-a-real-operator)) |
-| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS, version 1.1 or 2.0 as set in `CAMARA_OTP_VERSION`. The bundled operator implements both, and in the demo its text shows up in the app instead of on your phone. The tests cover every answer the two specs define, plus outages, timeouts and OAuth sign-in. It has run against the GSMA Open Gateway sandbox, signed in with the oracle's own key, from the browser all the way to a link on chain, but that sandbox accepts any code, so wrong and expired codes are only tested against the bundled operator and in the tests. Telefónica's sandbox doesn't offer this API (it answers 404). The oracle can send codes through Twilio Verify instead, which checks them for real: on a Twilio trial with my own number, it refused a wrong code and a reused one, and the live demo linked my number on chain after a real text (see [Link codes through Twilio Verify](#link-codes-through-twilio-verify)). Waiting codes live in memory, or in Redis with `CODE_STORE_URL`, which keeps them through restarts (see [Waiting codes through restarts](#waiting-codes-through-restarts)) |
+| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS, version 1.1 or 2.0 as set in `CAMARA_OTP_VERSION`. The bundled operator implements both, and in the demo its text shows up in the app instead of on your phone. The tests cover every answer the two specs define, plus outages, timeouts and OAuth sign-in. It has run against the GSMA Open Gateway sandbox, signed in with the oracle's own key, from the browser all the way to a link on chain, but that sandbox accepts any code, so wrong and expired codes are only tested against the bundled operator and in the tests. Telefónica's sandbox doesn't offer this API (it answers 404). The oracle can send codes through Twilio Verify instead, which checks them for real: on a Twilio trial with my own number, it refused a wrong code and a reused one, and the live demo linked my number on chain after a real text (see [Link codes through Twilio Verify](docs/real-providers.md#link-codes-through-twilio-verify)). Waiting codes live in memory, or in Redis with `CODE_STORE_URL`, which keeps them through restarts (see [Waiting codes through restarts](docs/real-providers.md#waiting-codes-through-restarts)) |
 | Phone recovery | The contract supports it (`Mode::Recovery`), but it isn't in the app yet |
 | More than one oracle | Not built. There's one trusted oracle key for now |
 
@@ -171,200 +171,13 @@ npm test   # contract tests (cargo), oracle tests, app tests
 
 ### Using a real operator
 
-Any CAMARA SIM Swap v1 provider should work: an operator's GSMA Open Gateway API, an aggregator, or a provider sandbox.
+The oracle runs against the bundled operator by default. It also works with real providers, and each of them has run for real. [docs/real-providers.md](docs/real-providers.md) has the settings, the commands and the records of those runs:
 
-```bash
-# oracle/.env
-CARRIER_MODE=camara
-CAMARA_BASE_URL=https://your-provider.example.com/camara
-CAMARA_OTP_VERSION=v1         # One Time Password SMS 1.1.x, or v2 for 2.0.0
-CAMARA_DEVICE_SWAP_PATH=off   # if your operator has no Device Swap API
+- **A CAMARA operator** for SIM Swap, Device Swap and One Time Password SMS, signing in with OAuth (`private_key_jwt`, as CAMARA asks). It ran against the GSMA Open Gateway sandbox, from the browser to a link on chain.
+- **Twilio Verify** for link codes where the operator doesn't sell One Time Password SMS. On a trial with my own number it refused a wrong code and a reused one, and the live demo uses it for real numbers.
+- **Redis** for waiting codes and their limits, so they come through restarts and several oracles can share them. The live demo uses a free Render Key Value.
 
-# Auth: a ready token or API key...
-CAMARA_HEADERS='{"Authorization":"Bearer <token>"}'
-# ...or OAuth client credentials, and the oracle gets and renews tokens itself
-CAMARA_TOKEN_URL=https://your-provider.example.com/oauth/token
-CAMARA_CLIENT_ID=<client id>
-CAMARA_CLIENT_KEY_FILE=<path from npm run setup:operator-key>   # private_key_jwt, what CAMARA asks for
-CAMARA_CLIENT_KEY_ID=<key ID it prints>
-CAMARA_CLIENT_KEY_ALG=<algorithm it prints>
-```
-
-The same operator texts the link codes through its One Time Password SMS API. The operator makes each code and checks it. The oracle passes along what the user typed, and once the operator accepts it, keeps a keyed hash of it until the second confirm of the two-step link. Codes are 4 to 10 letters or digits, since operators pick the format, and the oracle turns away anything else before it reaches the operator.
-
-The oracle reads every answer the One Time Password SMS spec defines. A wrong code (`INVALID_OTP`) can be typed again, up to five times, or fewer if the operator stops sooner. A code that expired, was used, or that the operator no longer knows means asking for a new one. A number the operator won't text, or doesn't know, gets its own message. Anything else, like a 401, a 403 for a missing scope, a 404 with no CAMARA error code, a 429, a 5xx or no answer within 8 seconds, is the operator's problem and never counts as a wrong code. The app says to try again, the oracle keeps the code so the user can try the same one, and the details go to the oracle's log with the call's `x-correlator`, so the operator can find it.
-
-The version is a setting, not a guess from the path. 1.1.x and 2.0.0 take the same requests, but a 404 from send-code means different things: 2.0.0 says `IDENTIFIER_NOT_FOUND` for a number it doesn't know, where 1.1.x used the generic `NOT_FOUND`. 2.0.0 also refuses body fields it doesn't declare, so the oracle only sends `phoneNumber` and `message`.
-
-To try an operator's code API before you wire it in, run `npm run code:check -- <number>`. It has the operator text a code and asks you for it. Then it tries a wrong code, your code, and your code once more, and prints each request and answer. It never prints the auth headers or the token request. If the operator accepts the wrong code, it says so, because then the operator isn't really checking codes.
-
-To see what an operator says about one number before you wire it in, run `npm run carrier:check -- <number>`. It prints the raw CAMARA answers and what the oracle would write on chain, without touching the chain. With the default mock operator, try `+99999991001` (SIM swapped two hours ago) or `+99999991002` (the operator won't vouch for it).
-
-I ran it against Telefónica Open Gateway's sandbox on 21 December 2026. The sandbox takes a public test token and answers from Telefónica's mock operator, so anyone can repeat this:
-
-```bash
-CARRIER_MODE=camara \
-CAMARA_BASE_URL=https://sandbox.opengateway.telefonica.com/apigateway \
-CAMARA_HEADERS='{"Authorization":"Bearer mock_sandbox_access_token"}' \
-npm run carrier:check -- +346661113334
-```
-
-```
-Carrier: https://sandbox.opengateway.telefonica.com/apigateway
-
-→ POST https://sandbox.opengateway.telefonica.com/apigateway/sim-swap/v1/retrieve-date {"phoneNumber":"+346661113334"}
-← 200 {"latestSimChange":"2026-12-20T19:52:51.000Z","_sandbox":"Response generated by mock operator. Request routed to mock operator due to app configuration or msisdn configuration"}
-→ POST https://sandbox.opengateway.telefonica.com/apigateway/device-swap/v1/retrieve-date {"phoneNumber":"+346661113334"}
-← 404 {"statusCode":404,"error":"Not Found","message":"Not Found"}
-[carrier] device swap lookup skipped: Not Found
-
-What the oracle would write on chain:
-  last SIM swap:    2026-12-20T19:52:51.000Z (0.4 days ago)
-  operator vouches: not needed, the swap date speaks for itself
-  last device swap: none reported
-  checked at:       2026-12-21T05:58:59.000Z
-```
-
-Their sandbox has no Device Swap API, so the oracle skipped it and carried on, which is what it's built to do. A SIM swap from 0.4 days earlier means Ringfence would hold large payments until 72 hours after that swap.
-
-I also ran both checks against the GSMA Open Gateway sandbox on 21 December 2026, this time signing in with the oracle's own key. That sandbox has no client secret. I registered my app there with the raw URL of `oracle/operator-jwks.json` as its JWK URL, and the oracle signs its token requests with the matching private key (`private_key_jwt`, PS256). These are the settings, plus the key file and key ID lines that `npm run setup:operator-key` prints:
-
-```bash
-CAMARA_BASE_URL=https://open-gateway-sandbox.gsma.com
-CAMARA_OTP_VERSION=v1
-CAMARA_DEVICE_SWAP_PATH=off
-CAMARA_TOKEN_URL=https://open-gateway-sandbox.gsma.com/auth/realms/camara/protocol/openid-connect/token
-CAMARA_CLIENT_ID=<your app's client ID>
-CAMARA_SCOPE="dpv:FraudPreventionAndDetection sim-swap:check sim-swap:retrieve-date one-time-password-sms:send-validate"
-CAMARA_CLIENT_KEY_ALG=PS256
-```
-
-```
-$ CARRIER_MODE=camara npm run code:check -- +155500010
-Operator: One Time Password SMS v1 at https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1 (tokens from https://open-gateway-sandbox.gsma.com/auth/realms/camara/protocol/openid-connect/token)
-
-1. Ask the operator to text a code
-→ POST https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1/send-code {"phoneNumber":"+155500010","message":"{{code}} is your Ringfence code. It links this number to your wallet."}
-← 200 {"authenticationId":"ea0840f3-3663-4149-bd10-c7c6b8912105"}
-   Type the code from the text: 123410
-
-2. A wrong code first (123411), as a typo would be
-→ POST https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1/validate-code {"authenticationId":"ea0840f3-3663-4149-bd10-c7c6b8912105","code":"123411"}
-← 204
-   → right: the oracle would hand out the hash to link
-
-3. Now the code itself (123410)
-   → wrong: the app says "That code is wrong", and the code stays for another try
-
-4. The same code once more, straight to the operator
-→ POST https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1/validate-code {"authenticationId":"ea0840f3-3663-4149-bd10-c7c6b8912105","code":"123410"}
-← 204
-   → 204 : the operator accepted it twice. The oracle's second confirm uses its own keyed hash instead.
-
-$ CARRIER_MODE=camara npm run carrier:check -- +447661113334
-Carrier: https://open-gateway-sandbox.gsma.com (tokens from https://open-gateway-sandbox.gsma.com/auth/realms/camara/protocol/openid-connect/token)
-
-→ POST https://open-gateway-sandbox.gsma.com/sim-swap/v1/retrieve-date {"phoneNumber":"+447661113334"}
-← 200 {
-  "latestSimChange": null
-}
-
-What the oracle would write on chain:
-  last SIM swap:    none reported
-  operator vouches: none, so Ringfence treats the line as unverified and holds large payments
-  last device swap: none reported
-  checked at:       2026-12-21T10:27:04.000Z
-```
-
-The sign-in and every call worked with the oracle's own key. What the run doesn't prove is the handling of bad codes, because this sandbox answers from fixed examples. It gave back the authenticationId from its own docs, accepted the typo in step 2, and accepted the same code twice in step 4, where a real operator refuses both. So wrong, expired and used-up codes are still only tested against the bundled operator and the scripted answers in `oracle/test/operator.test.ts`. Step 3 says "wrong" only because the oracle had already accepted the typo, and for the second confirm it takes that same code and nothing else. `code:check` now says when an operator accepts a wrong code, and skips that step. The SIM Swap answer had no date and no `monitoredPeriod`, so the operator vouched for no history, and Ringfence would hold anything over the daily allowance on that line. That's the fail-closed path. The sandbox's sign-in server lists no Device Swap scope, so that lookup is off.
-
-After that I ran the whole app against the same sandbox: the oracle on my machine in `camara` mode, the app in the browser, and a new passkey wallet, `CDN2…SHJ7`. The sandbox's test numbers each give a fixed answer, and no text goes to a real phone. For +447661113334, send-code answers 403 `MAX_OTP_CODES_EXCEEDED`, so the app said "Too many codes" and nothing reached the chain. +155500010 went all the way. I typed a code, the sandbox accepted it (it takes any code, as above), and then:
-
-1. [Phone linked on chain](https://stellar.expert/explorer/testnet/tx/96c87d6dc5f2bd4a997c65d2c83b279b3aa54ba298fdfd9bf6052548d2a789b7), 10:41:01 UTC: the wallet called the registry's `link` with the number's keyed hash. The fee came from my local fee payer, not the live relay.
-2. [Carrier check recorded](https://stellar.expert/explorer/testnet/tx/292d9a8c9b408d4589a8f5fd44598ce837ef1202b512e7412b1fee092129d8b4), five seconds later: the oracle's `report`, with the SIM change the sandbox gave (dated five days before the call) and no device swap. The answer had a date, so the oracle didn't need a `monitoredPeriod` to vouch for the line.
-
-The status card said Clear, which is right, because that swap is past the 72-hour cooldown. The activity log called it "a recent swap", though. It now says how long ago the swap was and whether it's still inside a cooldown, going by the same rules as the status card. So the full path, browser to operator to chain, works against a real provider's API with real sign-in. What it still doesn't show is a real operator refusing a bad code.
-
-Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`, and `npm run setup:operator-key` makes the key pair for it. The private key stays in `.live/`, which git ignores. The public key goes to `oracle/operator-jwks.json`, which you publish and give the operator as your JWK URL, and the command prints the lines for `oracle/.env`. It signs with PS256 unless you ask for RS256 (`npm run setup:operator-key -- --alg RS256`), because an operator may only accept one of the two for your app, and the GSMA sandbox's own examples sign with PS256. Your own RSA (2048 bits or more) or P-256 key works too, in `CAMARA_CLIENT_KEY_FILE` or in `CAMARA_CLIENT_KEY` on one line with `\n`. Set `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`, and `CAMARA_CLIENT_KEY_ALG` (RS256, PS256 or ES256) to pick how it signs. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
-
-### Link codes through Twilio Verify
-
-Most operators don't sell One Time Password SMS yet, and no CAMARA sandbox I found checks codes for real: GSMA's answers from fixed examples, and neither Telefónica's nor Omantel's sandbox offers the API. So the oracle can also send link codes through Twilio Verify, which makes the code, texts it and checks what the user typed, the way an operator would. SIM Swap still comes from the operator, or the bundled one. A free Twilio trial is enough to try it: it only texts numbers verified on the account, and the number you sign up with is verified already.
-
-1. Sign up at [twilio.com/try-twilio](https://www.twilio.com/try-twilio) with your own phone number.
-2. In the Twilio Console, open Identity, then Verify, then Overview, and click Try out Verify. A trial can't create its own Verify service, but the request shown there has the trial's Service SID in it (`/Services/VA…/`). Copy that. On a paid account, create one under Verify, then Services.
-3. Copy the Account SID (`AC…`) and Auth Token from the Console's home page.
-4. Add them to `oracle/.env` and run `npm run code:check -- <your number>`.
-
-```bash
-# oracle/.env
-LINK_CODES=twilio-verify
-TWILIO_VERIFY_SERVICE_SID=VA...
-TWILIO_ACCOUNT_SID=AC...
-TWILIO_AUTH_TOKEN=...
-# or an API key, which Twilio advises for servers:
-# TWILIO_API_KEY_SID=SK...
-# TWILIO_API_KEY_SECRET=...
-```
-
-Twilio answers a wrong code with `pending`, which the oracle reads as wrong, so the code stays for another try. It deletes a verification once it's approved, expired (after 10 minutes) or out of tries, and answers 404 from then on, which the oracle reads as an expired code. Five wrong tries get 429 with error 60202, read as used up, and five codes to one number within 10 minutes get 60203, read as `TOO_MANY_CODES`. A number Twilio won't text comes back as `NUMBER_REFUSED`, with Twilio's reason in the message. `oracle/test/twilio-verify.test.ts` covers each of these answers, and a whole link through the oracle.
-
-I ran `code:check` against Twilio Verify on 21 December 2026, on a free trial with my own Nigerian number. The text arrived, and Twilio checked every code itself:
-
-```
-$ LINK_CODES=twilio-verify npm run code:check -- +23480…
-1. Ask Twilio to text a code      ← 201 after 8.1 s    "status": "pending"
-   Type the code from the text: 003318
-2. A wrong code first (003319)    ← 200 after 2.3 s    "status": "pending", "valid": false   → wrong
-3. Now the code itself (003318)   ← 200 after 12.1 s   "status": "approved", "valid": true   → right
-4. The same code once more        ← 404 after 12.6 s   "code": 20404                         → expired
-```
-
-So a real provider refused the wrong code and the reused one, not only the oracle. Twilio took up to 12.6 seconds to answer, so the oracle gives it 20. My first try gave up at 8, a tenth of a second too soon.
-
-The live demo sends real texts too. Its Render service has `LINK_CODES=twilio-verify` and the three `TWILIO_*` values, and `CODE_STORE_URL` pointing at a free Render Key Value, which [the oracle's `/health`](https://ringfence-oracle.onrender.com/health) shows as `"codes": "twilio-verify"` and `"codeStore": "redis"`. Made-up +999 numbers still get their code on screen from the bundled operator, and a real number gets a real text. It's a Twilio trial, so it only texts numbers verified on the account; any other real number is refused with that reason.
-
-I linked my own number on the live demo on 21 December 2026. The text came from Twilio, the app refused a wrong code first, and then took the right one:
-
-- [Phone linked on chain](https://stellar.expert/explorer/testnet/tx/12cf6dbe9a368bc98054ad646270356bafed1df678d9c82c8b29f5a6ff5c9757), 18:07:32 UTC: wallet `CBYKV0…ULVAF5` called the registry's `link` with the number's keyed hash, paid by the live relay.
-- [Carrier check recorded](https://stellar.expert/explorer/testnet/tx/bd9991fa7a22e3967b4f1cd5438eeef8c10767fdb5fcfbb6aca8f9d02323dcd9), five seconds later: the oracle's first `report` for it. No SIM or device swap reported, so the status card said Clear.
-
-### Waiting codes through restarts
-
-Set `CODE_STORE_URL` and waiting codes live in Redis, and so do their limits. The oracle speaks the Redis protocol itself (`oracle/src/redis.ts`), so there's nothing extra to install, and `rediss://` URLs use TLS. `npm run test:oracle` runs the store tests against a stand-in Redis. With `REDIS_TEST_URL=redis://127.0.0.1:6379` set, it runs them against a real one too.
-
-On Render, a free Key Value instance in the oracle's region does the job: copy its internal URL (`redis://red-…:6379`) into `CODE_STORE_URL` on the oracle's service. The free instance keeps data only in memory, so restarting the Key Value itself clears it, but the oracle's own restarts, each time the free web service sleeps, no longer do. `/health` says `"codeStore": "redis"` when it's on.
-
-That internal URL only works on Render. For an oracle on your own machine, leave `CODE_STORE_URL` unset, run a local Redis (`redis://127.0.0.1:6379`), or turn on the Key Value's external URL (`rediss://…`, open only to the addresses you allow). The oracle pings the store when it starts and says so if it can't reach it, instead of failing at the first code:
-
-```
-  store:    can't reach redis://red-…:6379: getaddrinfo ENOTFOUND red-…. That's a Render internal URL, which only works from Render services in the same region. On your own machine, leave CODE_STORE_URL unset, or use a local Redis or the Key Value's external URL. Until then, link codes answer 503 CODE_STORE_UNAVAILABLE.
-```
-
-This is what a restart looks like with and without it. The bundled operator ran as its own process here, so only the oracle restarted (redis-server 7.0.15, `DRY_RUN=1`):
-
-```
-                     waiting codes in memory   CODE_STORE_URL=redis://127.0.0.1:6390/5
-send a code          {}                        {}
-(oracle restarts)
-a wrong code         CODE_EXPIRED              BAD_CODE
-the right code       CODE_EXPIRED              {"linked":false,"phoneHash":"fd9412c4…"}
-(oracle restarts)
-the second confirm   CODE_EXPIRED              {"linked":false,"phoneHash":"fd9412c4…"}
-```
-
-Without a store, the restart loses the code. With Redis, the restarted oracle still refuses the wrong code and takes the right one, and the second confirm works after yet another restart, from the keyed hash it kept. Redis held three keys for that code, each named by a 64-character keyed hash, and nothing else.
-
-The limits on codes come through a restart the same way. Here a code went to a +999 number, the oracle restarted, and the same number asked again within 30 seconds:
-
-```
-                     limits in memory   CODE_STORE_URL=redis://127.0.0.1:6390/7
-a code               200                200
-(oracle restarts)
-the same number      200                429 TOO_MANY_CODES: Try again in 30 seconds.
-```
-
-In Redis, each limit is a sorted set of times: `ringfence:limit:gap:<keyed hash>`, `ringfence:limit:number:<keyed hash>`, `ringfence:limit:number:all` and `ringfence:limit:wallet:<wallet address>`. A code adds itself, counts, and takes itself back out if that went over. So two oracles asking at the same moment can both be refused, but never both get through. The keys expire with their window.
+Before wiring a provider in, `npm run carrier:check -- <number>` and `npm run code:check -- <number>` show its raw answers and how the oracle reads them.
 
 ## Security model
 
@@ -438,6 +251,7 @@ contracts/
 oracle/               TypeScript service: CAMARA client, mock operator, tripwire, chain writes
 app/                  Vite + React wallet
 scripts/              deploy, env and dev helpers
+docs/                 running with real providers: a CAMARA operator, Twilio Verify, Redis
 ```
 
 ## What I'd do next
