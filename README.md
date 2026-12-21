@@ -117,8 +117,8 @@ The operator side already exists in those markets. Cell C, MTN and Telkom in Sou
 | Passkey wallet | Real (Smart Account Kit 0.11, OpenZeppelin smart account v0.8) |
 | Other tokens (USDC and so on) | The policy meters any SEP-41 token, each with its own daily allowance in that token's units, so 20 means 20 XLM or 20 USDC. The app only sends XLM |
 | Transaction fees | Paid by the oracle through a small fee relay, from a testnet-only account on the server. The browser never holds a key. Stellar's public testnet relayer only accepts requests from its own demo site, so I run my own |
-| Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1, Device Swap v1 and One Time Password SMS v1 and v2, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against Telefónica Open Gateway's sandbox (see [Using a real operator](#using-a-real-operator)) |
-| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS, version 1.1 or 2.0 as set in `CAMARA_OTP_VERSION`. The bundled operator implements both, and in the demo its text shows up in the app instead of on your phone. The tests cover every answer the two specs define, plus outages, timeouts and OAuth sign-in. Telefónica's sandbox doesn't offer this API yet (it answers 404), so this part hasn't run against a real operator |
+| Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1, Device Swap v1 and One Time Password SMS v1 and v2, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against the Telefónica and GSMA Open Gateway sandboxes (see [Using a real operator](#using-a-real-operator)) |
+| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS, version 1.1 or 2.0 as set in `CAMARA_OTP_VERSION`. The bundled operator implements both, and in the demo its text shows up in the app instead of on your phone. The tests cover every answer the two specs define, plus outages, timeouts and OAuth sign-in. It has run against the GSMA Open Gateway sandbox, signed in with the oracle's own key, but that sandbox accepts any code, so wrong and expired codes are only tested against the bundled operator and in the tests. Telefónica's sandbox doesn't offer this API (it answers 404) |
 | Phone recovery | The contract supports it (`Mode::Recovery`), but it isn't in the app yet |
 | More than one oracle | Not built. There's one trusted oracle key for now |
 
@@ -196,7 +196,7 @@ The oracle reads every answer the One Time Password SMS spec defines. A wrong co
 
 The version is a setting, not a guess from the path. 1.1.x and 2.0.0 take the same requests, but a 404 from send-code means different things: 2.0.0 says `IDENTIFIER_NOT_FOUND` for a number it doesn't know, where 1.1.x used the generic `NOT_FOUND`. 2.0.0 also refuses body fields it doesn't declare, so the oracle only sends `phoneNumber` and `message`.
 
-To try an operator's code API before you wire it in, run `npm run code:check -- <number>`. It has the operator text a code and asks you for it. Then it tries a wrong code, your code, and your code once more, and prints each request and answer. It never prints the auth headers or the token request.
+To try an operator's code API before you wire it in, run `npm run code:check -- <number>`. It has the operator text a code and asks you for it. Then it tries a wrong code, your code, and your code once more, and prints each request and answer. It never prints the auth headers or the token request. If the operator accepts the wrong code, it says so, because then the operator isn't really checking codes.
 
 To see what an operator says about one number before you wire it in, run `npm run carrier:check -- <number>`. It prints the raw CAMARA answers and what the oracle would write on chain, without touching the chain. With the default mock operator, try `+99999991001` (SIM swapped two hours ago) or `+99999991002` (the operator won't vouch for it).
 
@@ -226,6 +226,57 @@ What the oracle would write on chain:
 ```
 
 Their sandbox has no Device Swap API, so the oracle skipped it and carried on, which is what it's built to do. A SIM swap from 0.4 days earlier means Ringfence would hold large payments until 72 hours after that swap.
+
+I also ran both checks against the GSMA Open Gateway sandbox on 21 December 2026, this time signing in with the oracle's own key. That sandbox has no client secret. I registered my app there with the raw URL of `oracle/operator-jwks.json` as its JWK URL, and the oracle signs its token requests with the matching private key (`private_key_jwt`, PS256). These are the settings, plus the key file and key ID lines that `npm run setup:operator-key` prints:
+
+```bash
+CAMARA_BASE_URL=https://open-gateway-sandbox.gsma.com
+CAMARA_OTP_VERSION=v1
+CAMARA_DEVICE_SWAP_PATH=off
+CAMARA_TOKEN_URL=https://open-gateway-sandbox.gsma.com/auth/realms/camara/protocol/openid-connect/token
+CAMARA_CLIENT_ID=<your app's client ID>
+CAMARA_SCOPE="dpv:FraudPreventionAndDetection sim-swap:check sim-swap:retrieve-date one-time-password-sms:send-validate"
+CAMARA_CLIENT_KEY_ALG=PS256
+```
+
+```
+$ CARRIER_MODE=camara npm run code:check -- +155500010
+Operator: One Time Password SMS v1 at https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1 (tokens from https://open-gateway-sandbox.gsma.com/auth/realms/camara/protocol/openid-connect/token)
+
+1. Ask the operator to text a code
+→ POST https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1/send-code {"phoneNumber":"+155500010","message":"{{code}} is your Ringfence code. It links this number to your wallet."}
+← 200 {"authenticationId":"ea0840f3-3663-4149-bd10-c7c6b8912105"}
+   Type the code from the text: 123410
+
+2. A wrong code first (123411), as a typo would be
+→ POST https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1/validate-code {"authenticationId":"ea0840f3-3663-4149-bd10-c7c6b8912105","code":"123411"}
+← 204
+   → right: the oracle would hand out the hash to link
+
+3. Now the code itself (123410)
+   → wrong: the app says "That code is wrong", and the code stays for another try
+
+4. The same code once more, straight to the operator
+→ POST https://open-gateway-sandbox.gsma.com/one-time-password-sms/v1/validate-code {"authenticationId":"ea0840f3-3663-4149-bd10-c7c6b8912105","code":"123410"}
+← 204
+   → 204 : the operator accepted it twice. The oracle's second confirm uses its own keyed hash instead.
+
+$ CARRIER_MODE=camara npm run carrier:check -- +447661113334
+Carrier: https://open-gateway-sandbox.gsma.com (tokens from https://open-gateway-sandbox.gsma.com/auth/realms/camara/protocol/openid-connect/token)
+
+→ POST https://open-gateway-sandbox.gsma.com/sim-swap/v1/retrieve-date {"phoneNumber":"+447661113334"}
+← 200 {
+  "latestSimChange": null
+}
+
+What the oracle would write on chain:
+  last SIM swap:    none reported
+  operator vouches: none, so Ringfence treats the line as unverified and holds large payments
+  last device swap: none reported
+  checked at:       2026-12-21T10:27:04.000Z
+```
+
+The sign-in and every call worked with the oracle's own key. What the run doesn't prove is the handling of bad codes, because this sandbox answers from fixed examples. It gave back the authenticationId from its own docs, accepted the typo in step 2, and accepted the same code twice in step 4, where a real operator refuses both. So wrong, expired and used-up codes are still only tested against the bundled operator and the scripted answers in `oracle/test/operator.test.ts`. Step 3 says "wrong" only because the oracle had already accepted the typo, and for the second confirm it takes that same code and nothing else. `code:check` now says when an operator accepts a wrong code, and skips that step. The SIM Swap answer had no date and no `monitoredPeriod`, so the operator vouched for no history, and Ringfence would hold anything over the daily allowance on that line. That's the fail-closed path. The sandbox's sign-in server lists no Device Swap scope, so that lookup is off.
 
 Providers handle auth differently. You can put a ready token or API key in `CAMARA_HEADERS`. For OAuth, set `CAMARA_TOKEN_URL` and the client credentials instead. The oracle then gets a token for each API's scope (the ones the CAMARA specs name, or `CAMARA_SCOPE` for all of them), renews it before it runs out, and gets a new one once if an API answers 401. CAMARA's security profile signs in with `private_key_jwt`, and `npm run setup:operator-key` makes the key pair for it. The private key stays in `.live/`, which git ignores. The public key goes to `oracle/operator-jwks.json`, which you publish and give the operator as your JWK URL, and the command prints the lines for `oracle/.env`. It signs with PS256 unless you ask for RS256 (`npm run setup:operator-key -- --alg RS256`), because an operator may only accept one of the two for your app, and the GSMA sandbox's own examples sign with PS256. Your own RSA (2048 bits or more) or P-256 key works too, in `CAMARA_CLIENT_KEY_FILE` or in `CAMARA_CLIENT_KEY` on one line with `\n`. Set `CAMARA_CLIENT_KEY_ID` if the operator wants a `kid`, and `CAMARA_CLIENT_KEY_ALG` (RS256, PS256 or ES256) to pick how it signs. Sandboxes often use a client secret instead: `CAMARA_CLIENT_SECRET`, sent as Basic auth, or in the form with `CAMARA_CLIENT_AUTH=client_secret_post`. Operators that want a three-legged token for SIM Swap (CIBA) aren't supported yet. The token code is in [`oracle/src/operator-auth.ts`](oracle/src/operator-auth.ts). For the tripwire, point the operator's SIM swap notifications at `POST /webhooks/camara` with `WEBHOOK_TOKEN` as the bearer token.
 
