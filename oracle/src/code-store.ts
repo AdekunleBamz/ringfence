@@ -176,3 +176,17 @@ export class RedisCodeStore implements CodeStore {
     return replies;
   }
 }
+
+/**
+ * Why a Redis at this address may not answer, when the address gives it
+ * away: a Render internal URL (redis://red-…:6379) only works from Render
+ * services in the same region. Empty when there's nothing to say.
+ */
+export function storeHint(where: string, onRender: boolean): string {
+  const host = new URL(where).hostname;
+  if (onRender || !/^red-[a-z0-9]+$/.test(host)) return '';
+  return (
+    " That's a Render internal URL, which only works from Render services in the same region. " +
+    "On your own machine, leave CODE_STORE_URL unset, or use a local Redis or the Key Value's external URL."
+  );
+}

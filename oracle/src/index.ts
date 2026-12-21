@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { CamaraCarrier } from './carrier.ts';
 import { RedisCodeLimits } from './code-limits.ts';
-import { MemoryCodeStore, RedisCodeStore } from './code-store.ts';
+import { MemoryCodeStore, RedisCodeStore, storeHint } from './code-store.ts';
 import { loadConfig } from './config.ts';
 import { CamaraOtp, ProviderCodes, SplitCodes, codeHashKey, type CodeProvider } from './link-codes.ts';
 import { startMockCamara } from './mock-camara.ts';
@@ -125,6 +125,15 @@ server.listen(cfg.port, () => {
   console.log(`  oracle:   ${registry.oracleAddress}`);
   console.log(`  fees:     ${relay ? `paid by ${relay.address} (POST /relay)` : 'no fee payer, run npm run setup:fee-payer'}`);
   console.log(`  callers:  ${describeClientIp(cfg.clientIp)}`);
+  // A store that can't be reached makes every link code answer 503, so say so now, not at the first code.
+  redis?.pipeline([['PING']]).then(
+    () => console.log(`  store:    Redis answers`),
+    (err: unknown) =>
+      console.warn(
+        `  store:    can't reach ${redis.where}: ${err instanceof Error ? err.message : String(err)}.` +
+          `${storeHint(redis.where, process.env.RENDER === 'true')} Until then, link codes answer 503 CODE_STORE_UNAVAILABLE.`,
+      ),
+  );
 });
 
 function describeClientIp(rule: { header: string | null; trustedProxies: number }): string {

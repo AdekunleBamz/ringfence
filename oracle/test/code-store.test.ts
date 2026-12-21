@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { MemoryCodeStore, RedisCodeStore, StoreError, type CodeStore } from '../src/code-store.ts';
+import { MemoryCodeStore, RedisCodeStore, StoreError, storeHint, type CodeStore } from '../src/code-store.ts';
 import { RedisClient } from '../src/redis.ts';
 import { startFakeRedis } from './fake-redis.ts';
 
@@ -134,5 +134,18 @@ describe('code store errors', () => {
     } finally {
       await fake.close();
     }
+  });
+});
+
+describe('code store hints', () => {
+  it('explains a Render internal URL used away from Render, and nothing else', () => {
+    assert.match(storeHint('redis://red-dckmdsc9v7es7380216g:6379', false), /Render internal URL/);
+    assert.equal(storeHint('redis://red-dckmdsc9v7es7380216g:6379', true), '', 'on Render it works');
+    assert.equal(storeHint('redis://127.0.0.1:6379', false), '');
+    assert.equal(
+      storeHint('rediss://frankfurt-keyvalue.render.com:6379', false),
+      '',
+      'the external URL works anywhere',
+    );
   });
 });
