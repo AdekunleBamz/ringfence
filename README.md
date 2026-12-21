@@ -326,7 +326,7 @@ The live demo can send real texts too: set `LINK_CODES=twilio-verify` and the th
 
 ### Waiting codes through restarts
 
-Set `CODE_STORE_URL` and waiting codes live in Redis. The oracle speaks the Redis protocol itself (`oracle/src/redis.ts`), so there's nothing extra to install, and `rediss://` URLs use TLS. `npm run test:oracle` runs the store tests against a stand-in Redis. With `REDIS_TEST_URL=redis://127.0.0.1:6379` set, it runs them against a real one too.
+Set `CODE_STORE_URL` and waiting codes live in Redis, and so do their limits. The oracle speaks the Redis protocol itself (`oracle/src/redis.ts`), so there's nothing extra to install, and `rediss://` URLs use TLS. `npm run test:oracle` runs the store tests against a stand-in Redis. With `REDIS_TEST_URL=redis://127.0.0.1:6379` set, it runs them against a real one too.
 
 On Render, a free Key Value instance in the oracle's region does the job: copy its internal URL (`redis://red-…:6379`) into `CODE_STORE_URL` on the oracle's service. The free instance keeps data only in memory, so restarting the Key Value itself clears it, but the oracle's own restarts, each time the free web service sleeps, no longer do. `/health` says `"codeStore": "redis"` when it's on.
 
@@ -344,6 +344,17 @@ the second confirm   CODE_EXPIRED              {"linked":false,"phoneHash":"fd94
 
 Without a store, the restart loses the code. With Redis, the restarted oracle still refuses the wrong code and takes the right one, and the second confirm works after yet another restart, from the keyed hash it kept. Redis held three keys for that code, each named by a 64-character keyed hash, and nothing else.
 
+The limits on codes come through a restart the same way. Here a code went to a +999 number, the oracle restarted, and the same number asked again within 30 seconds:
+
+```
+                     limits in memory   CODE_STORE_URL=redis://127.0.0.1:6390/7
+a code               200                200
+(oracle restarts)
+the same number      200                429 TOO_MANY_CODES: Try again in 30 seconds.
+```
+
+In Redis, each limit is a sorted set of times: `ringfence:limit:gap:<keyed hash>`, `ringfence:limit:number:<keyed hash>`, `ringfence:limit:number:all` and `ringfence:limit:wallet:<wallet address>`. A code adds itself, counts, and takes itself back out if that went over. So two oracles asking at the same moment can both be refused, but never both get through. The keys expire with their window.
+
 ## Security model
 
 - The oracle can't move money because it isn't a signer. The worst a compromised oracle can do is raise a false alarm (the wallet locks) or hide a real one (the wallet acts like Ringfence isn't there).
@@ -357,7 +368,7 @@ Without a store, the restart loses the code. With Redis, the restarted oracle st
 - An early build put a testnet fee-payer key inside the public app. I merged that account into the relay account ([transaction](https://stellar.expert/explorer/testnet/tx/823f063e8505640e7bd64949e7b0c167aea2b6ad83b628124ec8fdf8d8f4a573)), so that key no longer controls anything.
 - Every route that costs the oracle money is rate-limited: fresh carrier checks per account, and link codes and demo swaps per visitor. Link codes are also limited per number and per wallet, since each one is a text someone pays for. A number gets one code every 30 seconds and 3 in 15 minutes, and a wallet gets 5 an hour. These are counted before the operator is asked, so a burst from many addresses still gets a number only one text. A try the operator failed or didn't answer doesn't count. Visitors are counted by the address Cloudflare reports in front of Render (`True-Client-IP`), not the first `X-Forwarded-For` entry, which anyone can fake. The oracle's `/whoami` shows the address you're counted as.
 - Phone numbers stay off chain. The registry stores an HMAC of the number under a secret pepper, and linking a number needs a one-time code. The oracle only hands out that hash once the code checks out. With a real operator the code goes out by SMS to that number, so only someone holding the phone can read it, and nobody can use the oracle to look up which wallet a number belongs to. In the demo the code shows up in the app, so there this only shows the flow.
-- Codes waiting to be typed last at most 10 minutes. By default they live in the oracle's memory, so a restart drops them and anyone in the middle of linking asks for a new code. That's fine for one oracle. With `CODE_STORE_URL` set to a Redis URL (`redis://` or `rediss://`, from Render Key Value, Upstash or your own server) they live in Redis instead, shared by every oracle that points at it and kept through restarts, and Redis expires them with the code. Each entry is the provider's id for the code under a keyed hash of the wallet and number, so the store holds no phone number, no wallet and no code. The key comes from `PHONE_PEPPER`, so oracles that share a store need the same pepper. The oracle never stores or logs a raw code: once the provider accepts one, it keeps an HMAC of it for the second confirm. Rate-limit counts still live in each oracle's memory and last at most an hour, so a restart starts them over, which on Render's free plan happens each time the server sleeps. Nothing on chain depends on any of this, and a linked number reconnects without a new transaction.
+- Codes waiting to be typed last at most 10 minutes. By default they live in the oracle's memory, so a restart drops them and anyone in the middle of linking asks for a new code. That's fine for one oracle. With `CODE_STORE_URL` set to a Redis URL (`redis://` or `rediss://`, from Render Key Value, Upstash or your own server) they live in Redis instead, shared by every oracle that points at it and kept through restarts, and Redis expires them with the code. Each entry is the provider's id for the code under a keyed hash of the wallet and number, so the store holds no phone number, no wallet and no code. The key comes from `PHONE_PEPPER`, so oracles that share a store need the same pepper. The oracle never stores or logs a raw code: once the provider accepts one, it keeps an HMAC of it for the second confirm. With `CODE_STORE_URL`, the code limits live there too: one code per number every 30 seconds, 3 in 15 minutes and 5 per wallet an hour hold through restarts and count for every oracle on the store. The other limits, on checks per account and calls per visitor, still live in each oracle's memory and last a minute, so a restart only starts those over. Nothing on chain depends on any of this, and a linked number reconnects without a new transaction.
 - Recovery is narrow. A recovery-mode rule can only add or remove signers, and only while the carrier vouches for the number.
 
 One thing to know: with the policy installed, re-link a phone through the account's `execute` (the app already does this). A direct `registry.link` call would put the registry on the call stack while the policy reads it, and Soroban refuses that kind of re-entry.
@@ -402,7 +413,7 @@ The oracle answers linking calls with these codes, and the app turns each one in
 | `NUMBER_UNKNOWN` | 422 | The operator doesn't know this number |
 | `OPERATOR_BUSY` | 503 | The operator is limiting how often the oracle calls |
 | `CARRIER_UNAVAILABLE` | 502 | The operator failed or didn't answer |
-| `CODE_STORE_UNAVAILABLE` | 503 | The oracle can't reach the Redis that keeps waiting codes. The code still works |
+| `CODE_STORE_UNAVAILABLE` | 503 | The oracle can't reach the Redis that keeps waiting codes and their limits. Nothing was counted, and the code still works |
 | `SLOW_DOWN` | 429 | Too many requests from one visitor |
 
 ## Project layout
@@ -421,7 +432,7 @@ scripts/              deploy, env and dev helpers
 ## What I'd do next
 
 - More than one independent oracle, where any of them can raise an alarm
-- Rate limits in the shared store too, so several oracles count together
+- The check and visitor limits in the shared store too, as the code limits already are
 - Phone recovery in the app (the contract side is done)
 - One daily allowance across all tokens, priced with an on-chain price feed
 - CAMARA Number Verification instead of one-time codes
