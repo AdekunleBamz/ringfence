@@ -6,6 +6,7 @@ import { parseSwapEvent } from '../src/cloudevents.ts';
 import { loadConfig } from '../src/config.ts';
 import { OtpBook } from '../src/otp.ts';
 import { maskPhone, normalizePhone, phoneHash } from '../src/phone.ts';
+import { RateLimiter } from '../src/rate-limit.ts';
 import { signalsFromEvent, toSignals, UNBOUNDED_WINDOW_SECS } from '../src/signals.ts';
 
 const PEPPER = 'test-pepper-0123456789';
@@ -197,5 +198,33 @@ describe('loadConfig', () => {
   it("shows Render's commit, shortened, and nothing when there isn't one", () => {
     assert.equal(loadConfig({ DRY_RUN: '1', RENDER_GIT_COMMIT: 'b0aadf6c01cb2da3a3baefd9c3e2e13442cda81c' }).commit, 'b0aadf6');
     assert.equal(loadConfig({ DRY_RUN: '1' }).commit, null);
+  });
+});
+
+describe('RateLimiter', () => {
+  it('says how long until there is room, without counting the question', () => {
+    let now = 0;
+    const limiter = new RateLimiter(2, 10, 1_000, () => now);
+    assert.equal(limiter.wait('a'), 0);
+    assert.equal(limiter.take('a'), true);
+    now = 400;
+    assert.equal(limiter.take('a'), true);
+    assert.equal(limiter.wait('a'), 600, 'the first request leaves the window at 1000');
+    assert.equal(limiter.wait('a'), 600);
+    assert.equal(limiter.take('a'), false);
+    now = 999;
+    assert.equal(limiter.wait('a'), 1);
+    now = 1_000;
+    assert.equal(limiter.take('a'), true);
+    assert.equal(limiter.wait('a'), 400, 'now the request at 400 is the oldest');
+  });
+
+  it('gives back a request that never happened', () => {
+    const limiter = new RateLimiter(1, 1, 60_000, () => 0);
+    assert.equal(limiter.take('a'), true);
+    assert.equal(limiter.take('b'), false, 'the overall cap is full');
+    limiter.refund('a');
+    assert.equal(limiter.take('b'), true);
+    limiter.refund('nobody');
   });
 });
