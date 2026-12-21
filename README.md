@@ -94,7 +94,7 @@ flowchart LR
 ```
 
 1. The wallet is a passkey smart account made with [Smart Account Kit](https://github.com/stellar/smart-account-kit) (OpenZeppelin `stellar-accounts` v0.8).
-2. To link a phone, you prove you hold the number with a one-time code. Only then does the oracle give you the number's keyed hash, which you sign into `registry.link`. The number itself never goes on chain.
+2. To link a phone, your operator texts you a one-time code (CAMARA One Time Password SMS) and you type it in. Only once the operator accepts it does the oracle give you the number's keyed hash, which you sign into `registry.link`. The number itself never goes on chain.
 3. Turning Ringfence on attaches the policy to the wallet's passkey rule. From then on the account calls `enforce` on everything it authorizes.
 4. Before a large action, the oracle asks the operator for the latest SIM and device change dates and writes the answer to the carrier registry.
 5. Operators also push swap notifications. The oracle records the alarm right away (that's the tripwire), and the policy refuses anything outgoing until the cooldown is over.
@@ -117,8 +117,8 @@ The operator side already exists in those markets. Cell C, MTN and Telkom in Sou
 | Passkey wallet | Real (Smart Account Kit 0.11, OpenZeppelin smart account v0.8) |
 | Other tokens (USDC and so on) | The policy meters any SEP-41 token, each with its own daily allowance in that token's units, so 20 means 20 XLM or 20 USDC. The app only sends XLM |
 | Transaction fees | Paid by the oracle through a small fee relay, from a testnet-only account on the server. The browser never holds a key. Stellar's public testnet relayer only accepts requests from its own demo site, so I run my own |
-| Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1 and Device Swap v1, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against Telefónica Open Gateway's sandbox (see [Using a real operator](#using-a-real-operator)) |
-| SMS for link codes | Not built. In demo mode the code shows up in the app |
+| Mobile operator | Mocked by default. It's a local server that implements CAMARA SIM Swap v1, Device Swap v1 and One Time Password SMS v1, swap notifications included. Set `CARRIER_MODE=camara` to call a real provider. I've run that mode against Telefónica Open Gateway's sandbox (see [Using a real operator](#using-a-real-operator)) |
+| Link codes by SMS | The oracle has the operator text the code through CAMARA One Time Password SMS v1. The bundled operator implements that API, and in the demo its text shows up in the app instead of on your phone. Telefónica's sandbox doesn't offer this API yet (it answers 404), so this part hasn't run against a real operator |
 | Phone recovery | The contract supports it (`Mode::Recovery`), but it isn't in the app yet |
 | More than one oracle | Not built. There's one trusted oracle key for now |
 
@@ -178,8 +178,11 @@ Any CAMARA SIM Swap v1 provider should work: an operator's GSMA Open Gateway API
 CARRIER_MODE=camara
 CAMARA_BASE_URL=https://your-provider.example.com/camara
 CAMARA_HEADERS='{"Authorization":"Bearer <token>"}'
+CAMARA_OTP_PATH=/one-time-password-sms/v1   # the default: the operator texts the link codes
 CAMARA_DEVICE_SWAP_PATH=off   # if your operator has no Device Swap API
 ```
+
+The same operator texts the link codes through its One Time Password SMS API. The oracle never sees the code, only the operator's `authenticationId`, and asks the operator to check what the user typed. The app takes codes of 4 to 10 letters or digits, since operators pick the format.
 
 To see what an operator says about one number before you wire it in, run `npm run carrier:check -- <number>`. It prints the raw CAMARA answers and what the oracle would write on chain, without touching the chain. With the default mock operator, try `+99999991001` (SIM swapped two hours ago) or `+99999991002` (the operator won't vouch for it).
 
