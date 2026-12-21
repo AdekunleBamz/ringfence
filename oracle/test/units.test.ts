@@ -179,6 +179,21 @@ describe('loadConfig', () => {
     assert.throws(() => loadConfig({ DRY_RUN: '1', TRUSTED_PROXIES: 'two' }), /TRUSTED_PROXIES/);
   });
 
+  it('will not run against a real operator without a webhook token', () => {
+    const live = {
+      CARRIER_MODE: 'camara',
+      CAMARA_BASE_URL: 'https://operator.example/camara',
+      PHONE_PEPPER: 'p'.repeat(32),
+      REGISTRY_ID: `C${'A'.repeat(55)}`,
+      ORACLE_SECRET: 'not-checked-here',
+    };
+    assert.throws(() => loadConfig(live), /WEBHOOK_TOKEN/);
+    assert.equal(loadConfig({ ...live, WEBHOOK_TOKEN: 'shared-secret' }).webhookToken, 'shared-secret');
+    // A dry run or the bundled mock operator can start without one: the oracle makes one up.
+    assert.equal(loadConfig({ ...live, DRY_RUN: '1' }).webhookToken, null);
+    assert.equal(loadConfig({ DRY_RUN: '1' }).webhookToken, null);
+  });
+
   it("shows Render's commit, shortened, and nothing when there isn't one", () => {
     assert.equal(loadConfig({ DRY_RUN: '1', RENDER_GIT_COMMIT: 'b0aadf6c01cb2da3a3baefd9c3e2e13442cda81c' }).commit, 'b0aadf6');
     assert.equal(loadConfig({ DRY_RUN: '1' }).commit, null);

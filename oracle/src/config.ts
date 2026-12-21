@@ -60,6 +60,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
   const feePayerSecret = env.FEE_PAYER_SECRET?.trim() || '';
   const accountWasmHash = (env.ACCOUNT_WASM_HASH?.trim() || ACCOUNT_WASM_HASH).toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(accountWasmHash)) throw new Error('ACCOUNT_WASM_HASH must be 64 hex characters');
+  const webhookToken = env.WEBHOOK_TOKEN?.trim() || null;
+  // A real operator's notifications lock wallets, so they have to be authenticated.
+  if (mode === 'camara' && !dryRun && !webhookToken) {
+    throw new Error('WEBHOOK_TOKEN is missing. With a real operator, swap notifications must carry it, or anyone could post fake ones.');
+  }
   const maxFee = env.RELAY_MAX_FEE_STROOPS?.trim();
   if (maxFee && !/^\d+$/.test(maxFee)) throw new Error('RELAY_MAX_FEE_STROOPS must be a whole number of stroops');
   // Render sets RENDER=true. There, Cloudflare writes True-Client-IP, and two proxies
@@ -75,7 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
     corsOrigin: env.CORS_ORIGIN ?? '*',
     storeFile: env.STORE_FILE ?? 'data/links.json',
     pepper: dryRun ? (env.PHONE_PEPPER ?? 'dry-run-pepper-not-secret') : required('PHONE_PEPPER'),
-    webhookToken: env.WEBHOOK_TOKEN?.trim() || null,
+    webhookToken,
     clientIp: { header: clientIpHeader, trustedProxies: Number(trustedProxies) },
     commit: env.RENDER_GIT_COMMIT?.trim().slice(0, 7) || null,
     dryRun,

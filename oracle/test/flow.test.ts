@@ -247,3 +247,29 @@ describe('oracle rate limits', () => {
     }
   });
 });
+
+describe('oracle without a webhook token', () => {
+  it('refuses every swap notification instead of trusting them all', async () => {
+    const open = createOracleServer({
+      registry: new MemoryRegistry(),
+      carrier: { name: 'unused', signals: async () => ({ simSwapAt: 0, simWindowSecs: 0, deviceSwapAt: 0, checkedAt: 0 }) },
+      store: new LinkStore(null),
+      otp: new OtpBook(),
+      pepper: PEPPER,
+      mode: 'mock',
+      log: () => {},
+    });
+    await new Promise<void>((resolve) => open.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(open.address() as AddressInfo).port}/webhooks/camara`;
+    const event = JSON.stringify({ type: 'org.camaraproject.sim-swap.v0.swapped', data: { phoneNumber: PHONE } });
+    try {
+      for (const authorization of [undefined, 'Bearer ', 'Bearer null']) {
+        const headers: Record<string, string> = authorization === undefined ? {} : { authorization };
+        const res = await fetch(url, { method: 'POST', headers, body: event });
+        assert.equal(res.status, 401, String(authorization));
+      }
+    } finally {
+      await new Promise<void>((resolve) => open.close(() => resolve()));
+    }
+  });
+});

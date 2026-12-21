@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Carrier } from './carrier.ts';
 import { CarrierError } from './carrier.ts';
@@ -231,7 +232,8 @@ export function createOracleServer(deps: OracleDeps): Server {
      * within seconds, which locks it until the cooldown ends.
      */
     'POST /webhooks/camara': async (req) => {
-      if (deps.webhookToken && req.headers.authorization !== `Bearer ${deps.webhookToken}`) {
+      // No token set means no notifications at all, never "anyone can post".
+      if (!deps.webhookToken || !sameSecret(req.headers.authorization, `Bearer ${deps.webhookToken}`)) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Bad webhook token');
       }
       const event = parseSwapEvent(await readJson(req), now);
@@ -306,6 +308,12 @@ function asHttpError(err: unknown): HttpError {
   if (err instanceof HttpError) return err;
   if (err instanceof RelayError) return new HttpError(err.status, err.code, err.message);
   return new HttpError(400, 'BAD_REQUEST', err instanceof Error ? err.message : String(err));
+}
+
+function sameSecret(given: string | undefined, expected: string): boolean {
+  const a = Buffer.from(given ?? '');
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function accountFrom(body: Record<string, unknown>): string {

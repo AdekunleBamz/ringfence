@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { CamaraCarrier } from './carrier.ts';
 import { loadConfig } from './config.ts';
 import { startMockCamara } from './mock-camara.ts';
@@ -31,11 +32,15 @@ if (cfg.relay) {
   }
 }
 
+// Swap notifications are never accepted without a token. In mock mode the only
+// sender is the bundled operator, so if none is configured, make one up for this run.
+const webhookToken = cfg.webhookToken ?? randomBytes(24).toString('hex');
+
 let mockCamaraUrl: string | null = null;
 let carrier: CamaraCarrier;
 if (cfg.carrier.mode === 'mock') {
   const mock = await startMockCamara({ port: cfg.carrier.mockPort });
-  mock.setWebhook(`${cfg.publicUrl}/webhooks/camara`, cfg.webhookToken);
+  mock.setWebhook(`${cfg.publicUrl}/webhooks/camara`, webhookToken);
   mockCamaraUrl = mock.url;
   carrier = new CamaraCarrier(
     { baseUrl: mock.url, simSwapPath: '/sim-swap/v1', deviceSwapPath: '/device-swap/v1', headers: {}, timeoutMs: 5_000 },
@@ -55,7 +60,7 @@ const server = createOracleServer({
   commit: cfg.commit,
   mode: cfg.carrier.mode,
   mockCamaraUrl,
-  webhookToken: cfg.webhookToken,
+  webhookToken,
   corsOrigin: cfg.corsOrigin,
   relay,
 });
