@@ -435,6 +435,9 @@ export function App() {
                   <p className="hint">
                     Demo mode: this is a made-up number (+999 isn't any country's code), so your swaps can't lock
                     anyone else's wallet.
+                    {health?.codes === 'twilio-verify'
+                      ? " Type a real number instead and the code comes by text, through Twilio Verify. This demo's Twilio trial only texts numbers verified on its account."
+                      : null}
                   </p>
                 ) : null}
               </form>

@@ -20,6 +20,10 @@ export type Health = {
   registry: string;
   /** Account that pays the app's fees through POST /relay, or null when the oracle has none. */
   feeRelay?: string | null;
+  /** Who texts link codes. With Twilio in demo mode, real numbers get a real text and +999 ones don't. */
+  codes?: 'operator' | 'twilio-verify';
+  /** Where waiting codes are kept: memory, or Redis, which keeps them through restarts. */
+  codeStore?: 'memory' | 'redis';
 };
 export type Report = { txHash: string; signals: CarrierStatus };
 export type StatusView = { linked: boolean; phone: string | null; status: CarrierStatus | null; now: number };
