@@ -225,7 +225,8 @@ const PLAIN: Array<[RegExp, string, string | null]> = [
   [/^CODE_EXPIRED$/, 'Code expired', 'Codes only last a few minutes. Ask for a new one.'],
   [/^CODE_USED_UP$/, 'Too many wrong tries', 'That code no longer works. Ask for a new one.'],
   [/^TOO_MANY_CODES$/, 'Too many codes', null],
-  [/^NUMBER_REFUSED$/, "The operator won't text this number", 'Check the number and its country code, or try another one.'],
+  // The oracle says why (a mistyped number, a blocked one, a trial account), so its words are shown.
+  [/^NUMBER_REFUSED$/, "This number can't get a code", null],
   [
     /^NUMBER_UNKNOWN$/,
     "The operator doesn't know this number",
@@ -233,6 +234,7 @@ const PLAIN: Array<[RegExp, string, string | null]> = [
   ],
   [/^OPERATOR_BUSY$/, 'Operator busy', 'The mobile operator asked the oracle to slow down. Try again in a minute.'],
   [/^CARRIER_UNAVAILABLE$/, "The operator didn't answer", 'Nothing changed. Try again in a minute.'],
+  [/^CODE_STORE_UNAVAILABLE$/, 'Codes are paused', "The oracle can't reach the place it keeps codes. Your code still works: try it again in a minute."],
   [
     /SLOW_DOWN|Too many requests to the oracle/i,
     'Too many requests',

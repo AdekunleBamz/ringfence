@@ -103,10 +103,12 @@ describe('explainError', () => {
     assert.equal(said('BAD_CODE'), 'Wrong code');
     assert.equal(said('CODE_EXPIRED'), 'Code expired');
     assert.equal(said('CODE_USED_UP'), 'Too many wrong tries');
-    assert.equal(said('NUMBER_REFUSED'), "The operator won't text this number");
+    const refused = explainError(oracleError('NUMBER_REFUSED', 'A Twilio trial account only texts numbers verified on that account.'));
+    assert.deepEqual([refused.title, refused.detail], ["This number can't get a code", 'A Twilio trial account only texts numbers verified on that account.']);
     assert.equal(said('NUMBER_UNKNOWN'), "The operator doesn't know this number");
     assert.equal(said('OPERATOR_BUSY'), 'Operator busy');
     assert.equal(said('CARRIER_UNAVAILABLE'), "The operator didn't answer");
+    assert.equal(said('CODE_STORE_UNAVAILABLE'), 'Codes are paused');
     // The oracle says how long to wait, so that message is shown as it is.
     const wait = explainError(oracleError('TOO_MANY_CODES', 'Too many codes for this number or wallet. Try again in 30 seconds.'));
     assert.deepEqual([wait.title, wait.detail], ['Too many codes', 'Too many codes for this number or wallet. Try again in 30 seconds.']);
