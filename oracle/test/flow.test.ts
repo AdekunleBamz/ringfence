@@ -61,7 +61,7 @@ after(async () => {
   await mock.close();
 });
 
-describe('mock operator (CAMARA SIM Swap v1 / Device Swap v1)', () => {
+describe('mock operator (CAMARA SIM Swap v1 / Device Swap v1 / One Time Password SMS v1)', () => {
   it('vouches for a clean line with monitoredPeriod', async () => {
     const res = await fetch(`${mock.url}/sim-swap/v1/retrieve-date`, {
       method: 'POST',
@@ -85,6 +85,26 @@ describe('mock operator (CAMARA SIM Swap v1 / Device Swap v1)', () => {
     });
     assert.equal(res.status, 400);
     assert.equal(((await res.json()) as { code: string }).code, 'INVALID_ARGUMENT');
+  });
+
+  it('texts a one-time code and accepts it once', async () => {
+    const otp = (path: string, body: unknown) =>
+      fetch(`${mock.url}/one-time-password-sms/v1${path}`, { method: 'POST', body: JSON.stringify(body) });
+    const sent = await otp('/send-code', { phoneNumber: '+447700900123', message: '{{code}} is your code' });
+    const { authenticationId } = (await sent.json()) as { authenticationId: string };
+    assert.match(authenticationId, /^[0-9a-f-]{36}$/);
+    const code = mock.lastCode('+447700900123') ?? '';
+    assert.match(code, /^\d{6}$/);
+
+    const wrong = await otp('/validate-code', { authenticationId, code: code === '000000' ? '111111' : '000000' });
+    assert.equal(wrong.status, 400);
+    assert.equal(((await wrong.json()) as { code: string }).code, 'ONE_TIME_PASSWORD_SMS.INVALID_OTP');
+    assert.equal((await otp('/validate-code', { authenticationId, code })).status, 204);
+    const again = await otp('/validate-code', { authenticationId, code });
+    assert.equal(((await again.json()) as { code: string }).code, 'ONE_TIME_PASSWORD_SMS.VERIFICATION_EXPIRED');
+
+    const noPlace = await otp('/send-code', { phoneNumber: '+447700900123', message: 'no code here' });
+    assert.equal(noPlace.status, 400);
   });
 });
 

@@ -1,12 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { normalizePhone } from './phone.ts';
 
 /**
- * A stand-in mobile operator that speaks CAMARA SIM Swap v1 and Device Swap v1,
- * so the whole flow runs without operator credentials. Swap it for a real
- * provider by changing CAMARA_BASE_URL; the oracle code doesn't change.
+ * A stand-in mobile operator that speaks CAMARA SIM Swap v1, Device Swap v1 and
+ * One Time Password SMS v1, so the whole flow runs without operator
+ * credentials. Swap it for a real provider by changing CAMARA_BASE_URL; the
+ * oracle code doesn't change. Its "texts" never leave the process: the demo
+ * shows the code in the app instead.
  *
  * Unknown numbers are treated as clean lines. Fixtures for testing:
  *   +99999991001  SIM swapped two hours ago
@@ -21,6 +23,8 @@ export type MockCamara = {
   /** Simulate a swap and notify the subscriber, as a SIM swap subscription would. */
   swap(phoneNumber: string, kind: SwapKind, at?: number): Promise<SwapResult>;
   setWebhook(url: string | null, token?: string | null): void;
+  /** The code in the last text "sent" to a number, which the demo shows instead of an SMS. */
+  lastCode(phoneNumber: string): string | null;
   close(): Promise<void>;
 };
 
@@ -54,6 +58,9 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
     ['+99999991002', { simChange: null, deviceChange: null, vouches: false }],
   ]);
   let webhook: { url: string; token: string | null } | null = null;
+  // One Time Password SMS: what was sent, by authenticationId, and the last code per number.
+  const sentCodes = new Map<string, { phone: string; code: string; expiresAt: number; attemptsLeft: number }>();
+  const lastCodes = new Map<string, string>();
 
   const line = (phone: string): Line => {
     let l = lines.get(phone);
@@ -119,6 +126,39 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
       const l = line(normalizePhone(String(b.phoneNumber ?? '')));
       return [200, check(l.deviceChange, Number(b.maxAge ?? 240))];
     },
+    '/one-time-password-sms/v1/send-code': async (b) => {
+      const phone = normalizePhone(String(b.phoneNumber ?? ''));
+      const message = typeof b.message === 'string' ? b.message : '';
+      if (!message.includes('{{code}}')) {
+        return [400, { status: 400, code: 'INVALID_ARGUMENT', message: 'message must contain {{code}}' }];
+      }
+      if (sentCodes.size > 10_000) {
+        for (const [id, c] of sentCodes) if (c.expiresAt < now()) sentCodes.delete(id);
+      }
+      const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+      const authenticationId = randomUUID();
+      sentCodes.set(authenticationId, { phone, code, expiresAt: now() + 300, attemptsLeft: 3 });
+      lastCodes.set(phone, code);
+      return [200, { authenticationId }];
+    },
+    '/one-time-password-sms/v1/validate-code': async (b) => {
+      const id = String(b.authenticationId ?? '');
+      const sent = sentCodes.get(id);
+      if (!sent || sent.expiresAt < now()) {
+        sentCodes.delete(id);
+        return [400, { status: 400, code: 'ONE_TIME_PASSWORD_SMS.VERIFICATION_EXPIRED', message: 'The code expired or was already used' }];
+      }
+      if (String(b.code ?? '') !== sent.code) {
+        sent.attemptsLeft -= 1;
+        if (sent.attemptsLeft <= 0) {
+          sentCodes.delete(id);
+          return [400, { status: 400, code: 'ONE_TIME_PASSWORD_SMS.VERIFICATION_FAILED', message: 'Too many wrong codes' }];
+        }
+        return [400, { status: 400, code: 'ONE_TIME_PASSWORD_SMS.INVALID_OTP', message: 'That code is not valid' }];
+      }
+      sentCodes.delete(id);
+      return [204, null];
+    },
     '/_mock/swap': async (b) => {
       const kind: SwapKind = b.kind === 'device' ? 'device' : 'sim';
       return [200, await swap(String(b.phoneNumber ?? ''), kind)];
@@ -146,6 +186,7 @@ export async function startMockCamara(opts: MockCamaraOptions = {}): Promise<Moc
     setWebhook(url, token = null) {
       webhook = url ? { url, token } : null;
     },
+    lastCode: (phoneNumber) => lastCodes.get(normalizePhone(phoneNumber)) ?? null,
     close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
   };
 }
@@ -161,6 +202,11 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 function send(res: ServerResponse, status: number, payload: unknown) {
+  if (status === 204) {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
 }
