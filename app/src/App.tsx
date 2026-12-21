@@ -4,6 +4,7 @@ import { Step } from './components/Step.tsx';
 import { Timeline, type Entry } from './components/Timeline.tsx';
 import { config, missingConfig, usesOracleRelay } from './config.ts';
 import { randomTestNumber, saveTestNumber, savedTestNumber } from './lib/demo.ts';
+import { saveLinkedPhone, savedLinkedPhone } from './lib/linked-phone.ts';
 import { nowSecs, short } from './lib/format.ts';
 import { oracle, OracleError, type Health, type StatusView } from './lib/oracle.ts';
 import { guardParams, linkArgs, transferArgs, xlmToStroops } from './lib/scval.ts';
@@ -157,6 +158,11 @@ export function App() {
   const v = useMemo(() => verdict(now, view?.status ?? null, DEFAULT_GUARD), [now, view]);
   const linked = Boolean(view?.linked);
   const isMock = health?.mode === 'mock';
+  // The masked number this browser linked. The oracle doesn't hand it to anyone who asks.
+  const [linkedPhone, setLinkedPhone] = useState<string | null>(null);
+  useEffect(() => {
+    setLinkedPhone(account ? savedLinkedPhone(account) : null);
+  }, [account]);
 
   // Demo mode: each wallet gets a made-up number of its own, so one tester's SIM
   // swap can't lock anyone else's wallet. A wallet that already linked one gets
@@ -230,6 +236,8 @@ export function App() {
         }
       }
       add({ tone: 'ok', title: 'Carrier check recorded', detail: describe(res.signals), txHash: res.txHash });
+      saveLinkedPhone(account, res.phone);
+      setLinkedPhone(res.phone);
       if (isMock) saveTestNumber(account, phone);
       setPending(null);
     });
@@ -389,7 +397,9 @@ export function App() {
 
           <Step n={2} title="Link your phone number" done={linked} active={Boolean(account) && !linked}>
             {linked ? (
-              <p className="muted">Linked to {view?.phone}. The chain only sees a keyed hash.</p>
+              <p className="muted">
+                {linkedPhone ? `Linked to ${linkedPhone}.` : 'A number is linked.'} The chain only sees a keyed hash.
+              </p>
             ) : pending ? (
               <form onSubmit={confirmLink} className="stack">
                 <label>
@@ -513,7 +523,14 @@ export function App() {
         </div>
 
         <aside className="side">
-          <StatusCard now={now} account={account} view={view} verdict={v} isProtected={isProtected} />
+          <StatusCard
+            now={now}
+            account={account}
+            view={view}
+            phone={linkedPhone}
+            verdict={v}
+            isProtected={isProtected}
+          />
           <Timeline entries={log} now={now} />
         </aside>
       </main>

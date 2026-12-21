@@ -7,6 +7,8 @@ type Props = {
   now: number;
   account: string | null;
   view: StatusView | null;
+  /** The masked number this browser linked, when it remembers one. */
+  phone: string | null;
   verdict: Verdict;
   isProtected: boolean;
 };
@@ -19,7 +21,7 @@ const TONE: Record<Verdict['state'], string> = {
   locked: 'bad',
 };
 
-export function StatusCard({ now, account, view, verdict, isProtected }: Props) {
+export function StatusCard({ now, account, view, phone, verdict, isProtected }: Props) {
   const status = view?.status ?? null;
   return (
     <section className={`card status status--${TONE[verdict.state]}`} aria-live="polite">
@@ -46,7 +48,7 @@ export function StatusCard({ now, account, view, verdict, isProtected }: Props) 
       <dl className="facts">
         <div>
           <dt>Phone</dt>
-          <dd>{view?.phone ?? '—'}</dd>
+          <dd>{phone ?? (view?.linked ? 'linked' : '—')}</dd>
         </div>
         <div>
           <dt>Last check</dt>

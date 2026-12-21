@@ -26,7 +26,7 @@ export type Health = {
   codeStore?: 'memory' | 'redis';
 };
 export type Report = { txHash: string; signals: CarrierStatus };
-export type StatusView = { linked: boolean; phone: string | null; status: CarrierStatus | null; now: number };
+export type StatusView = { linked: boolean; status: CarrierStatus | null; now: number };
 /** Until the chain holds the number's hash, /link/verify hands it over to sign; then it reports the first check. */
 export type LinkResult =
   | { linked: false; phoneHash: string }
