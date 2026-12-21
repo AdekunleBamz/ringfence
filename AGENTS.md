@@ -18,7 +18,7 @@ No secrets are needed beyond what the deploy script generates. `.env` files are 
 
 To run the oracle alone without a chain: `cd oracle && DRY_RUN=1 npm start`.
 To ask the carrier about one number without the chain: `npm run carrier:check -- +99999991001`. It uses the oracle's `CARRIER_MODE` and `CAMARA_*` settings, prints the raw CAMARA answers (never the auth headers) and the signals the oracle would report.
-To try the operator's One Time Password SMS API the way the oracle uses it: `npm run code:check -- +99999991234`. It sends a code, asks for it (in mock mode it reads it from the bundled operator), tries a wrong code, the right one, and the right one again straight at the operator.
+To try the operator's One Time Password SMS API the way the oracle uses it: `npm run code:check -- +99999991234`. It sends a code, asks for it (in mock mode it reads it from the bundled operator), tries a wrong code, the right one, and the right one again straight at the operator. If the operator accepts the wrong code, as the GSMA sandbox does, it says so and skips the right one.
 
 ## Live demo hosting
 

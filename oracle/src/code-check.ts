@@ -92,18 +92,28 @@ try {
   const last = code.at(-1) ?? '0';
   const typo = code.slice(0, -1) + (/\d/.test(last) ? String((Number(last) + 1) % 10) : last === 'A' ? 'B' : 'A');
   console.log(`\n2. A wrong code first (${typo}), as a typo would be`);
-  console.log(`   → ${MEANING[await codes.check(account, phone, typo)]}`);
-
-  console.log(`\n3. Now the code itself (${code})`);
-  console.log(`   → ${MEANING[await codes.check(account, phone, code)]}`);
+  const typoResult = await codes.check(account, phone, typo);
+  // A real operator says INVALID_OTP here. Some sandboxes answer every code with 204.
+  const takesAnything = typoResult === 'right';
+  if (takesAnything) {
+    console.log(
+      "   → the operator accepted a wrong code, so it doesn't really check codes (a real one says INVALID_OTP)",
+    );
+    console.log(
+      '\n3. Skipped: the oracle now holds the typo as the accepted code, so trying the real one shows nothing new',
+    );
+  } else {
+    console.log(`   → ${MEANING[typoResult]}`);
+    console.log(`\n3. Now the code itself (${code})`);
+    console.log(`   → ${MEANING[await codes.check(account, phone, code)]}`);
+  }
 
   console.log('\n4. The same code once more, straight to the operator');
   if (authenticationId) {
     const again = await operatorPost(`${url}/validate-code`, { authenticationId, code }, request);
+    const answer = `${again.status}${again.code ? ` ${again.code}` : ''}`;
     const spent = again.ok ? 'the operator accepted it twice' : 'an operator code only validates once';
-    console.log(
-      `   → ${again.status} ${again.code ?? ''}: ${spent}. The oracle's second confirm uses its own keyed hash instead.`,
-    );
+    console.log(`   → ${answer}: ${spent}. The oracle's second confirm uses its own keyed hash instead.`);
   }
 } catch (err) {
   if (err instanceof CodeRefused) console.log(`\nThe operator won't text this number: ${err.code}. ${err.message}`);
