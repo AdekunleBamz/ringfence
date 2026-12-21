@@ -380,10 +380,19 @@ export function App() {
               <form onSubmit={confirmLink} className="stack">
                 <label>
                   Code sent to {phone}
-                  <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} />
+                  {/* Operators choose the code's length and may use letters, so take 4 to 10 characters. */}
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.trim())}
+                    inputMode={pending.devCode ? 'numeric' : 'text'}
+                    autoComplete="one-time-code"
+                    maxLength={10}
+                  />
                 </label>
-                {pending.devCode ? <p className="hint">Demo mode: the code is filled in here instead of sent by SMS.</p> : null}
-                <button disabled={Boolean(busy) || code.length !== 6}>Confirm and link</button>
+                {pending.devCode ? (
+                  <p className="hint">Demo mode: the operator's text shows up here instead of on your phone.</p>
+                ) : null}
+                <button disabled={Boolean(busy) || code.length < 4}>Confirm and link</button>
                 <p className="muted">
                   Wrong number, or the code ran out?
                   <button type="button" className="link" onClick={startLinkAgain} disabled={Boolean(busy)}>
