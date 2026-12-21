@@ -58,6 +58,7 @@ npm run test:app         # node:test via tsx: status preview and error mapping
 - On Linux, create passkeys in Chrome (Google Password Manager, phone QR code or security key), or use the DevTools WebAuthn virtual authenticator for testing.
 - `smart-account-kit` connects only after a wallet deploys. On page load the app restores the session with `connectWallet()` (no prompt); signing falls back to a passkey prompt.
 - Smart Account Kit drops simulation diagnostic events, so a refused payment reaches the app as `[5001] Re-simulation failed: HostError: Error(Auth, InvalidAction)`. `explainRefusal` in `app/src/lib/verdict.ts` names the reason from the carrier status, using the same rules as the contract.
+- The activity log's line for a carrier check comes from `describeCheck` in the same file, which goes by the cooldowns too. A swap the carrier reports isn't news by itself: one from five days ago is past the 72-hour lock, so the log says how long ago it was instead of calling it recent.
 - Alarms can't be cleared by design. Use "start over" in the app to rerun the demo with a new wallet.
 - In mock mode the app fills in a random `+999` number for each wallet (`app/src/lib/demo.ts`) and remembers it per wallet. The mock operator keeps one history per number and a swap alarms every wallet on it, so a shared number would let testers lock each other's wallets.
 - With the policy installed, re-link a phone through the account's `execute`, not a direct `registry.link` (Soroban re-entry rule).
