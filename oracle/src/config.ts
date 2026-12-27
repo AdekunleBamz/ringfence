@@ -57,8 +57,8 @@ const TESTNET_RPC = 'https://soroban-testnet.stellar.org';
 const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
 /** Smart-account WASM that Smart Account Kit deploys (OpenZeppelin stellar-accounts v0.8.0). */
 const ACCOUNT_WASM_HASH = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1';
-/** 1 XLM: well above what a deploy or wallet call costs on testnet. */
-const RELAY_MAX_FEE_STROOPS = 10_000_000n;
+/** 3 XLM: turning Ringfence on has needed 1.3 XLM on testnet. */
+const RELAY_MAX_FEE_STROOPS = 30_000_000n;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): OracleConfig {
   const dryRun = env.DRY_RUN === '1';
