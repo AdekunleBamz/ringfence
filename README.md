@@ -12,6 +12,8 @@ I built this for Stellar Hacks: Full Orbit (December 2026). It only runs on test
 
 **https://ringfence-eta.vercel.app**
 
+**Demo video:** https://youtu.be/lTCzqZwR6Do
+
 It runs on Stellar testnet with the mock operator, so you can play the attacker yourself. Make a wallet, link the made-up number the app gives you, turn Ringfence on, then press **Swap my SIM** and try to send money. You need a browser that can make passkeys: a phone works best, or Chrome on a computer.
 
 The oracle sits on a free Render server that sleeps when nobody is using it. If the badge at the top says "Waking the oracle…", give it a minute. The server also forgets linked numbers when it restarts. If the app asks you to link your phone again, enter the same number and it reconnects without a new transaction. The oracle's [`/health`](https://ringfence-oracle.onrender.com/health) shows which commit it's running.
